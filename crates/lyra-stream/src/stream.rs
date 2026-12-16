@@ -316,6 +316,18 @@ const CHUNK: usize = 64 << 10;
 /// seconds never reach the 4 s PCM ring buffer.
 const MAX_READ_AHEAD: usize = 32 << 20;
 
+/// Keep about a minute of compressed audio ahead. A fixed 32 MiB budget
+/// otherwise buffers over 17 minutes at 256 kbps. Round up to the next
+/// allocation size and preserve the old ceiling for Hi-Res or unknown rates.
+fn playback_read_ahead(bits_per_sec: Option<f64>) -> usize {
+    let Some(rate) = bits_per_sec else {
+        return MAX_READ_AHEAD;
+    };
+    ((rate * 60.0 / 8.0) as usize)
+        .clamp(2 << 20, MAX_READ_AHEAD)
+        .next_power_of_two()
+}
+
 #[derive(Default)]
 struct Shared {
     buf: VecDeque<u8>,
@@ -324,8 +336,7 @@ struct Shared {
     end: Option<Option<String>>,
     progress: Option<Instant>,
     cancelled: bool,
-    /// Most bytes kept ahead of the reader: [`MAX_READ_AHEAD`], or less for a track
-    /// downloaded ahead of its turn until it starts.
+    /// Maximum unread bytes for the selected rendition or prefetched opening.
     read_ahead: usize,
 }
 
@@ -449,8 +460,12 @@ impl Download {
 
     /// Lets the download run [`MAX_READ_AHEAD`] ahead again.
     pub fn uncap(&self) {
+        self.set_read_ahead(MAX_READ_AHEAD);
+    }
+
+    fn set_read_ahead(&self, bytes: usize) {
         let (lock, ready) = &*self.shared;
-        guard(lock).read_ahead = MAX_READ_AHEAD;
+        guard(lock).read_ahead = bytes;
         ready.notify_all();
     }
 }
@@ -727,6 +742,7 @@ impl<D: SampleDecryptor> AudioStream<D> {
         let source = Source::media(&media)?;
         let adam_id = track.song.id.clone();
         let codec = track.codec();
+        let read_ahead = playback_read_ahead(track.bits_per_sec());
         let (mut segment, mut segment_start) = media.segment_for(start_secs);
         // Opening a license and decrypting a packet use the same native lock.
         // Give the decoder a head start on the shared key before the track
@@ -740,10 +756,10 @@ impl<D: SampleDecryptor> AudioStream<D> {
         let (reader, init) = if segment == 0 {
             let download = match head {
                 Some(head) => {
-                    head.uncap();
+                    head.set_read_ahead(read_ahead);
                     head
                 }
-                None => Download::start_source(agent.clone(), source, 0, MAX_READ_AHEAD)?,
+                None => Download::start_source(agent.clone(), source, 0, read_ahead)?,
             };
             canceller = download.canceller();
             if !defer_warmup {
@@ -766,7 +782,7 @@ impl<D: SampleDecryptor> AudioStream<D> {
                 segment_start -= media.durations[segment];
             }
             let at = media.ranges[segment].0;
-            let download = Download::start_source(agent.clone(), source, at, MAX_READ_AHEAD)?;
+            let download = Download::start_source(agent.clone(), source, at, read_ahead)?;
             canceller = download.canceller();
             (fmp4::Reader::resume(download, init.clone(), at), init)
         };
@@ -988,6 +1004,14 @@ mod tests {
             request.push(byte[0]);
         }
         String::from_utf8(request).unwrap().to_ascii_lowercase()
+    }
+
+    #[test]
+    fn playback_read_ahead_scales_with_the_rendition() {
+        assert_eq!(playback_read_ahead(Some(256_000.0)), 2 << 20);
+        assert_eq!(playback_read_ahead(Some(1_000_000.0)), 8 << 20);
+        assert_eq!(playback_read_ahead(Some(6_000_000.0)), MAX_READ_AHEAD);
+        assert_eq!(playback_read_ahead(None), MAX_READ_AHEAD);
     }
 
     #[test]
