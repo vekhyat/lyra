@@ -138,31 +138,27 @@ impl Lyra {
         };
         self.progress
             .sync(start_ms as f64, track.duration_ms as f64, false, self.clock);
-        self.want_art(track.artwork.as_ref(), crate::art::LARGE);
-        self.load_lyrics(&track.id);
         self.lyric_line = None;
         self.lyric_glide = None;
         self.lyric_hand.clear();
         self.lyric_was_held = false;
         self.lyric_scroll_pending = true;
         self.now = Some(track.clone());
-        self.maybe_notify_track(&track);
-        self.sync_mpris();
         let pref = self.pref;
-        let upcoming = self.queue.upcoming(2);
+        let playing = track.clone();
         let volume = (self.volume * 100.0).round() as u8;
         self.spawn(
             "play",
             move |be| {
                 let _ = be.playback.set_volume(volume);
-                let r = be.playback.play(&track, pref, start_ms);
-                if r.is_ok() && !upcoming.is_empty() {
-                    let _ = be.playback.prefetch(&upcoming, pref);
-                }
-                r
+                be.playback.play(&playing, pref, start_ms)
             },
             move |s, r| s.finish_play(seq, start_ms, r),
         );
+        self.want_art(track.artwork.as_ref(), crate::art::LARGE);
+        self.load_lyrics(&track.id);
+        self.maybe_notify_track(&track);
+        self.sync_mpris();
         self.refill_recommendations();
     }
 
@@ -180,6 +176,8 @@ impl Lyra {
         }
         match result {
             Ok(q) => {
+                // Only the current play may prefetch, using the queue as it is now.
+                self.prefetch();
                 self.quality = Some(q);
                 let d = self.status.duration.as_millis() as f64;
                 let pos = self.progress.position_ms(self.clock);

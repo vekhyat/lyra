@@ -999,22 +999,31 @@ impl NativePlayback {
             .collect();
         {
             let mut cache = lock(&self.resolved);
+            if cache.generation != claim {
+                return Ok(());
+            }
             cache.next = ids.first().cloned();
+            cache
+                .tracks
+                .retain(|(id, quality), _| *quality == want && ids.contains(id));
             if cache
                 .head
                 .as_ref()
-                .is_some_and(|h| cache.next.as_ref() != Some(&h.id))
+                .is_some_and(|h| cache.next.as_ref() != Some(&h.id) || h.desired != want)
             {
-                // The queue moved on: stop downloading a track that no longer plays next.
                 cache.head = None;
+            }
+            if ids
+                .iter()
+                .all(|id| cache.tracks.contains_key(&(id.clone(), want)))
+            {
+                return Ok(());
             }
         }
         let resolved = self.resolved.clone();
-        // Catalog and playlist lookups only; media and keys load when the track starts.
         thread::Builder::new()
             .name("lyra-prefetch".into())
             .spawn(move || {
-                let mut fresh = HashMap::new();
                 for id in ids {
                     let key = (id.clone(), want);
                     {
@@ -1022,21 +1031,22 @@ impl NativePlayback {
                         if cache.generation != claim {
                             return;
                         }
-                        if let Some(t) = cache.tracks.get(&key) {
-                            fresh.insert(key, t.clone());
+                        if cache.tracks.contains_key(&key) {
                             continue;
                         }
                     }
                     match resolve(&id, want) {
                         Ok(t) => {
-                            fresh.insert(key, t);
+                            // A skip can consume this result while later lookups are
+                            // still on the network. Never put consumed tracks back.
+                            let mut cache = lock(&resolved);
+                            if cache.generation != claim {
+                                return;
+                            }
+                            cache.tracks.insert(key, t);
                         }
                         Err(e) => log::debug!("prefetch {id}: {e}"),
                     }
-                }
-                let mut cache = lock(&resolved);
-                if cache.generation == claim {
-                    cache.tracks = fresh;
                 }
             })
             .map_err(|e| Error::Engine(e.to_string()))?;
@@ -1735,6 +1745,70 @@ mod tests {
         let mut keys: Vec<_> = lock(&playback.resolved).tracks.keys().cloned().collect();
         keys.sort_by(|a, b| a.0.cmp(&b.0));
         keys
+    }
+
+    #[test]
+    fn a_skip_can_use_the_first_track_while_the_second_is_resolving() {
+        let playback = NativePlayback::with_account(None);
+        let (slow, gate) = gated_resolve();
+        playback
+            .prefetch_with(&queue(&["a", "b"]), Want::Aac, move |id, want| {
+                if id == "a" {
+                    Ok(resolved_track())
+                } else {
+                    slow(id, want)
+                }
+            })
+            .unwrap();
+        gate.started.recv_timeout(PROMPT).unwrap();
+        assert!(
+            lock(&playback.resolved)
+                .tracks
+                .remove(&("a".into(), Want::Aac))
+                .is_some()
+        );
+        gate.release.send(()).unwrap();
+        wait_finished(&gate.alive);
+        assert_eq!(cached(&playback), [("b".into(), Want::Aac)]);
+    }
+
+    #[test]
+    fn prebuffer_waits_for_resolution_and_rearms_on_queue_change() {
+        let mut cache = Prefetched {
+            next: Some("a".into()),
+            ..Default::default()
+        };
+        assert!(adapt::next_to_buffer(&cache, Want::Aac, None).is_none());
+        cache
+            .tracks
+            .insert(("a".into(), Want::Aac), resolved_track());
+        let (generation, id, _) = adapt::next_to_buffer(&cache, Want::Aac, None).unwrap();
+        assert_eq!(id, "a");
+        assert!(adapt::next_to_buffer(&cache, Want::Aac, Some(generation)).is_none());
+        cache.generation += 1;
+        cache.next = Some("b".into());
+        cache
+            .tracks
+            .insert(("b".into(), Want::Aac), resolved_track());
+        assert_eq!(
+            adapt::next_to_buffer(&cache, Want::Aac, Some(generation))
+                .unwrap()
+                .1,
+            "b"
+        );
+    }
+
+    #[test]
+    fn late_prefetch_claim_cannot_change_the_next_track() {
+        let playback = NativePlayback::with_account(None);
+        let old = playback.claim_prefetch();
+        playback
+            .prefetch_with(&queue(&["new"]), Want::Aac, |_, _| Ok(resolved_track()))
+            .unwrap();
+        playback
+            .spawn_prefetch(old, &queue(&["old"]), Want::Aac, |_, _| unreachable!())
+            .unwrap();
+        assert_eq!(lock(&playback.resolved).next.as_deref(), Some("new"));
     }
 
     #[test]
