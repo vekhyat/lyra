@@ -16,6 +16,8 @@ adi.pb
 fsi.pdat
 IC-Info.sids
 mpl_db/
+# FairPlay session written at runtime when Lyra runs from the checkout.
+/drm/
 
 # Local tooling and editor files
 .claude/
