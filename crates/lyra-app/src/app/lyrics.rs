@@ -88,7 +88,7 @@ impl Lyra {
             .and_then(Load::ready)
     }
 
-    fn lyrics_on_screen(&self) -> bool {
+    pub(super) fn lyrics_on_screen(&self) -> bool {
         if self.mini.active {
             self.mini.panel == Panel::Lyrics
         } else if self.fullscreen {
@@ -347,6 +347,19 @@ mod tests {
         let (fill, wake) = app.lyric_fill(4100.0, true);
         assert!(fill.unwrap() > 4100.0);
         assert!(wake.unwrap() > Duration::ZERO);
+    }
+
+    #[test]
+    fn hidden_lyrics_skip_line_commits_and_catch_up_when_opened() {
+        let mut app = player();
+        app.play_tracks(vec![song("a", 180_000)], 0, false);
+        let mut tx = Tx::default();
+        assert!(!app.tick(4.1, &mut tx));
+        assert_eq!(app.lyric_line, None);
+        app.panel = Panel::Lyrics;
+        assert!(app.tick(4.1, &mut tx));
+        assert_eq!(app.lyric_line, Some(1));
+        assert!(app.lyric_fill_ms.is_some());
     }
 
     #[test]

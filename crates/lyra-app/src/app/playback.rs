@@ -548,6 +548,17 @@ impl Lyra {
                 );
             }
             self.progress.tick_text(t);
+            if !self.lyrics_on_screen() {
+                // Hidden line changes need no view commits. Recompute from the
+                // current playhead when the lyrics panel opens again.
+                self.lyric_line = None;
+                self.lyric_glide = None;
+                self.lyric_fill_ms = None;
+                if self.is_playing() {
+                    tx.wake_after(Duration::from_millis(250));
+                }
+                return changed;
+            }
             let pos = self.progress.position_ms(t);
             let line = self.lyric_index(pos);
             if line != self.lyric_line {

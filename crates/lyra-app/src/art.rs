@@ -103,6 +103,15 @@ impl ArtCache {
 
     pub fn finish(&mut self, template: String, px: u32, decoded: Option<Decoded>) {
         let large = px >= LARGE;
+        // A slow thumbnail may finish after its large replacement.
+        if !large
+            && self
+                .map
+                .get(&template)
+                .is_some_and(|e| matches!(e.large, Slot::Ready(_)))
+        {
+            return;
+        }
         let slot = match decoded {
             Some(d) => {
                 let px = Pixels::new();
@@ -308,6 +317,24 @@ mod tests {
             map.contains_key("https://example.test/a.jpg"),
             "the refreshed url should survive until it is actually the oldest"
         );
+    }
+
+    #[test]
+    fn late_thumbnail_does_not_repopulate_a_replaced_buffer() {
+        let mut cache = ArtCache::default();
+        let image = || {
+            Some(Decoded {
+                side: 1,
+                rgba: vec![255; 4],
+                palette: Palette::default(),
+            })
+        };
+        assert!(cache.claim("cover", SMALL));
+        assert!(cache.claim("cover", LARGE));
+        cache.finish("cover".into(), LARGE, image());
+        cache.finish("cover".into(), SMALL, image());
+        assert!(matches!(cache.map["cover"].small, Slot::Empty));
+        assert!(matches!(cache.map["cover"].large, Slot::Ready(_)));
     }
 
     #[test]
