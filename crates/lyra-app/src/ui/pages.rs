@@ -439,24 +439,39 @@ fn recent_searches(s: &Lyra, t: Theme) -> El {
         .flex_wrap()
         .w_full()
         .max_w(640.0);
-    for (i, query) in s.recent_searches.iter().take(8).enumerate() {
+    for query in s.recent_searches.iter().take(8) {
         let text_val = query.clone();
+        let remove_val = query.clone();
         list = list.child(
             row()
-                .key(format!("recent-{i}"))
+                .key(format!("recent-{query}"))
                 .h(28.0)
-                .px(10.0)
+                .pl(10.0)
+                .pr(4.0)
                 .gap(6.0)
                 .center_y()
                 .radius(6.0)
                 .fill(t.surface)
                 .border(t.hair, t.sep)
                 .hover(t.hover)
+                .hover_group()
                 .role("button")
                 .label(query.as_str())
                 .on_press(move |s: &mut Lyra| s.pick_suggestion(&text_val))
                 .child(ic(&icons::CLOCK, 12.0, t.text3))
-                .child(text(query.as_str()).font(theme::SMALL).color(t.text)),
+                .child(text(query.as_str()).font(theme::SMALL).color(t.text))
+                .child(
+                    el().key("remove")
+                        .size(20.0, 20.0)
+                        .radius(10.0)
+                        .center()
+                        .group_opacity(0.35, 1.0)
+                        .hover(t.press)
+                        .role("button")
+                        .label(format!("Remove {query} from recent searches"))
+                        .on_press(move |s: &mut Lyra| s.remove_recent_search(&remove_val))
+                        .child(ic(&icons::CLOSE, 9.0, t.text2)),
+                ),
         );
     }
     col()

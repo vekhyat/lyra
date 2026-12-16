@@ -5,7 +5,7 @@ use std::time::Duration;
 use lyra_core::{Item, PlayerState, PlayerStatus, QualityPref, StreamQuality, Track};
 use rune::Tx;
 
-use super::{LibTab, Load, Lyra, Page, Panel};
+use super::{LibTab, Load, Lyra, Page, Panel, PendingPlay};
 use crate::queue::Repeat;
 
 /// Status polls that fail in a row before the transport is shown as stopped.
@@ -15,6 +15,8 @@ impl Lyra {
     // ── Playback ────────────────────────────────────────────────────────────
 
     pub fn play_tracks(&mut self, tracks: Vec<Track>, start: usize, shuffle: bool) {
+        self.pending_play = None;
+        self.note_search_in_use();
         self.leave_station();
         self.replace_queue(tracks, start, shuffle);
     }
@@ -30,17 +32,62 @@ impl Lyra {
         self.start_current(0);
     }
 
+    /// Plays an album, loading it first when its tracks are not here yet (a card's play
+    /// button or context menu on a shelf the user has not opened).
     pub fn play_album(&mut self, id: &str, start: usize, shuffle: bool) {
         if let Some(a) = self.albums.get(id).and_then(Load::ready) {
             let tracks = a.tracks.clone();
             self.play_tracks(tracks, start, shuffle);
+            return;
         }
+        self.pending_play = Some(PendingPlay::Album {
+            id: id.to_string(),
+            start,
+            shuffle,
+        });
+        self.load_album(id);
     }
 
+    /// Plays a playlist, loading it first when its tracks are not here yet.
     pub fn play_playlist(&mut self, id: &str, start: usize, shuffle: bool) {
         if let Some(p) = self.playlists.get(id).and_then(Load::ready) {
             let tracks = p.tracks.clone();
             self.play_tracks(tracks, start, shuffle);
+            return;
+        }
+        self.pending_play = Some(PendingPlay::Playlist {
+            id: id.to_string(),
+            start,
+            shuffle,
+        });
+        self.load_playlist(id);
+    }
+
+    /// Starts a waiting play request once its album or playlist has finished loading.
+    /// A failed load drops the request.
+    pub(super) fn resume_pending_play(&mut self) {
+        let ready = match &self.pending_play {
+            Some(PendingPlay::Album { id, .. }) => match self.albums.get(id) {
+                Some(Load::Ready(_)) => true,
+                Some(Load::Loading) => return,
+                _ => false,
+            },
+            Some(PendingPlay::Playlist { id, .. }) => match self.playlists.get(id) {
+                Some(Load::Ready(_)) => true,
+                Some(Load::Loading) => return,
+                _ => false,
+            },
+            None => return,
+        };
+        let Some(pending) = self.pending_play.take() else {
+            return;
+        };
+        if !ready {
+            return;
+        }
+        match pending {
+            PendingPlay::Album { id, start, shuffle } => self.play_album(&id, start, shuffle),
+            PendingPlay::Playlist { id, start, shuffle } => self.play_playlist(&id, start, shuffle),
         }
     }
 
@@ -217,7 +264,6 @@ impl Lyra {
                         .find(|i| matches!(i, Item::Album(_)))
                 {
                     let id = a.id.clone();
-                    self.load_album(&id);
                     self.play_album(&id, 0, false);
                 }
             }
@@ -627,6 +673,35 @@ mod tests {
         let mut app = Lyra::new(Backend::mock(), Saved::default());
         app.sync = true;
         app
+    }
+
+    #[test]
+    fn card_play_loads_an_unopened_album_then_plays_it() {
+        let mut app = player();
+        app.albums.clear();
+        app.play_album("album-0", 0, false);
+        assert!(app.pending_play.is_none());
+        let first = app
+            .albums
+            .get("album-0")
+            .and_then(Load::ready)
+            .and_then(|a| a.tracks.first())
+            .map(|t| t.id.clone())
+            .expect("album loaded");
+        assert_eq!(app.queue.current().map(|t| t.id.clone()), Some(first));
+        assert_eq!(app.page, Page::Home, "play buttons do not navigate");
+    }
+
+    #[test]
+    fn a_later_play_replaces_a_waiting_card_play() {
+        let mut app = player();
+        app.pending_play = Some(PendingPlay::Album {
+            id: "album-0".into(),
+            start: 0,
+            shuffle: false,
+        });
+        app.play_tracks(vec![song("a", 1000)], 0, false);
+        assert!(app.pending_play.is_none());
     }
 
     fn song(id: &str, dur: u64) -> Track {

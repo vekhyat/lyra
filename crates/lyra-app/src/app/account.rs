@@ -734,6 +734,7 @@ impl Lyra {
         self.refill_recommendations();
         self.startup.clear();
         self.catalog_gen = self.catalog_gen.wrapping_add(1);
+        self.pending_play = None;
         self.home = Load::Idle;
         self.browse = Load::Idle;
         self.genres = Load::Idle;

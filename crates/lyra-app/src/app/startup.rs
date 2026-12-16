@@ -124,6 +124,7 @@ pub(super) fn begin<T>(load: &mut Load<T>, force: bool) -> bool {
 impl Lyra {
     pub(super) fn refresh_startup_catalog(&mut self) {
         self.catalog_gen = self.catalog_gen.wrapping_add(1);
+        self.pending_play = None;
         self.startup.force_refresh = true;
         self.load_home();
         if self.settings.creds.signed_in() {

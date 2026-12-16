@@ -521,6 +521,17 @@ impl CardAction {
             Self::Track(t) => s.play_tracks(vec![(**t).clone()], 0, false),
         }
     }
+
+    /// The hover play button: starts playback in place instead of opening the item.
+    fn play(&self, s: &mut Lyra) {
+        match self {
+            Self::Album(id) => s.play_album(id, 0, false),
+            Self::Playlist(id) => s.play_playlist(id, 0, false),
+            Self::Artist(id) => s.go(Page::Artist(id.clone())),
+            Self::Station(st) => s.open_station((**st).clone()),
+            Self::Track(t) => s.play_tracks(vec![(**t).clone()], 0, false),
+        }
+    }
 }
 
 /// An album, playlist or artist tile for horizontal shelves and library grids.
@@ -552,6 +563,7 @@ pub fn item_card_ref(
         .key("art")
         .matched(mid.clone())
         .matched_motion(theme::FLIGHT);
+    let play_action = CardAction::from_ref(item);
     let play = el()
         .key("play")
         .pin(None, None, Some(8.0), Some(8.0))
@@ -561,6 +573,13 @@ pub fn item_card_ref(
         .fill(Color::BLACK.alpha(0.62))
         .backdrop_blur(8.0)
         .group_opacity(0.0, 1.0)
+        .hover(Color::BLACK.alpha(0.78))
+        .hover_scale(1.08)
+        .press_scale(0.94)
+        .motion(theme::SNAP)
+        .role("button")
+        .label(format!("Play {}", item.title()))
+        .on_press(move |s: &mut Lyra| play_action.play(s))
         .child(ic(&icons::PLAY, 13.0, Color::WHITE).offset(1.0, 0.0));
     let mut art_box = el()
         .key("art-box")

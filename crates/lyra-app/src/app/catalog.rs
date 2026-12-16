@@ -623,6 +623,7 @@ impl Lyra {
         let load = self.catalog_load(r);
         self.albums.insert(id.clone(), load);
         self.touch_album(&id);
+        self.resume_pending_play();
         true
     }
 
@@ -662,6 +663,7 @@ impl Lyra {
         let load = self.catalog_load(r);
         self.playlists.insert(id.clone(), load);
         self.touch_playlist(&id);
+        self.resume_pending_play();
         true
     }
 
