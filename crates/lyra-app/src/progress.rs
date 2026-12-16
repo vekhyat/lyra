@@ -1,7 +1,7 @@
 //! Smooth transport progress without per-frame view work.
 //!
 //! While playing, the bar is bound to a render-time linear `Tween` from the current fraction to
-//! 1.0 over the time left, so the renderer animates it on its own clock. The 4 Hz status poll
+//! 1.0 over the time left, so the renderer animates it on its own clock. The periodic status poll
 //! only re-anchors it (one view commit) when the player drifts, seeks, pauses or changes track;
 //! between polls nothing but two `LiveText` labels are touched. Paused or scrubbing, the bar is a
 //! plain `Live<f32>`.

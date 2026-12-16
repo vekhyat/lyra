@@ -507,7 +507,7 @@ impl Lyra {
         );
     }
 
-    /// 4 Hz transport poll, from `AppSpec::poll`.
+    /// Periodic drift checks, plus an immediate status check on output drain.
     pub fn tick(&mut self, t: f64, tx: &mut Tx) -> bool {
         self.clock = t;
         let mut changed = self.follow_current_row(tx);
@@ -531,7 +531,13 @@ impl Lyra {
             }
         }
         if self.now.is_some() {
-            if !self.sync && !self.status_in_flight && t - self.last_status >= 0.25 {
+            let interval = match self.status.state {
+                PlayerState::Loading => 0.25,
+                PlayerState::Playing if !self.be.mock => 0.5,
+                PlayerState::Playing => 0.25,
+                _ => 1.0,
+            };
+            if !self.sync && !self.status_in_flight && t - self.last_status >= interval {
                 self.last_status = t;
                 self.status_in_flight = true;
                 let seq = self.play_seq;

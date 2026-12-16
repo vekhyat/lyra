@@ -574,6 +574,18 @@ impl Lyra {
     /// Catalog loads run after credentials are applied so signed-out charts use the
     /// developer token instead of racing it.
     pub fn boot(&mut self) {
+        #[cfg(feature = "real")]
+        if let (Some(native), Some(handle)) = (&self.be.native, self.handle.clone()) {
+            native.set_end_waker(move || {
+                handle.update_if(|s, tx| {
+                    // A late wake from a retired track is harmless: fetch the
+                    // current status under the usual sequence and seek guards.
+                    s.last_status = -1.0;
+                    tx.wake_after(Duration::ZERO);
+                    false
+                });
+            });
+        }
         // Lossless status initializes the playback backend. Headless real renders only need the catalog.
         if !self.sync || self.be.mock {
             self.refresh_lossless();

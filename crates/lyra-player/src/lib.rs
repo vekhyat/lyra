@@ -286,6 +286,7 @@ struct Settings {
     volume: f32,
     equalizer: Option<Equalizer>,
     device: Option<String>,
+    end_waker: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 /// Players shutting down on their own threads (see [`NativePlayback::retire`]).
@@ -396,6 +397,11 @@ impl NativePlayback {
             account: self.account.clone(),
             resolved: self.resolved.clone(),
         }
+    }
+
+    /// Wake the UI to check status as soon as a new player's output drains.
+    pub fn set_end_waker(&self, wake: impl Fn() + Send + Sync + 'static) {
+        lock(&self.settings).end_waker = Some(Arc::new(wake));
     }
 
     fn output(&self) -> Output {
@@ -582,7 +588,12 @@ impl NativePlayback {
             target,
             ..self.output()
         };
-        let player = match Player::open_decoder_with_pause(decoder, output, state.is_paused()) {
+        let wake = lock(&self.settings).end_waker.clone();
+        let player = match Player::open_notifying(decoder, output, state.is_paused(), move || {
+            if let Some(wake) = wake {
+                wake();
+            }
+        }) {
             Ok(p) => p,
             Err(e) => {
                 *state = PlaybackState::Idle;

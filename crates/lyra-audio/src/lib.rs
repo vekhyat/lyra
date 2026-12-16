@@ -212,6 +212,18 @@ impl Player {
 
     /// Applies the initial pause before the audio worker can submit samples.
     pub fn open_decoder_with_pause(decoder: Decoder, output: Output, paused: bool) -> Result<Self> {
+        Self::open_notifying(decoder, output, paused, || {})
+    }
+
+    /// Like [`Self::open_decoder_with_pause`], notifying the caller when the
+    /// output worker finishes naturally or fails. The callback runs off the
+    /// realtime thread, after publishing the outcome. It must not join the player.
+    pub fn open_notifying(
+        decoder: Decoder,
+        output: Output,
+        paused: bool,
+        notify: impl FnOnce() + Send + 'static,
+    ) -> Result<Self> {
         let format = decoder.format();
         let controls = Arc::new(Controls::new(&output));
         controls.paused.store(paused, Ordering::Relaxed);
@@ -222,6 +234,9 @@ impl Player {
             .spawn(move || {
                 let result = output::play(decoder, output, &state);
                 state.finish(&result);
+                if !state.stopped.load(Ordering::Acquire) {
+                    notify();
+                }
                 result
             })?;
         Ok(Self {

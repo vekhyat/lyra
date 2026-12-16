@@ -153,6 +153,20 @@ fn source_errors_propagate_as_stream() {
     }
 }
 
+#[test]
+fn output_failure_wakes_the_transport_after_publishing_status() {
+    let (inner, cookie) = Mp4Packets::open(44100, 16);
+    let decoder = Decoder::alac(&cookie, Box::new(Failing { inner, left: 0 })).unwrap();
+    let (notify, wake) = std::sync::mpsc::channel();
+    let player =
+        lyra_audio::Player::open_notifying(decoder, Default::default(), false, move || {
+            notify.send(()).unwrap();
+        })
+        .unwrap();
+    wake.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert!(matches!(player.state(), lyra_audio::PlayerState::Failed(_)));
+}
+
 fn alac(rate: u32, bits: u32) -> Decoder {
     let (source, cookie) = Mp4Packets::open(rate, bits);
     Decoder::alac(&cookie, Box::new(source)).unwrap()
