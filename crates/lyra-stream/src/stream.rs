@@ -632,6 +632,7 @@ pub struct AudioStream<D: SampleDecryptor> {
     adam_id: String,
     decryptor: D,
     armed: Option<String>,
+    defer_warmup: bool,
     segment: usize,
     pending: Option<(fmp4::Fragment, usize)>,
     cut: Cut,
@@ -727,6 +728,14 @@ impl<D: SampleDecryptor> AudioStream<D> {
         let adam_id = track.song.id.clone();
         let codec = track.codec();
         let (mut segment, mut segment_start) = media.segment_for(start_secs);
+        // Opening a license and decrypting a packet use the same native lock.
+        // Give the decoder a head start on the shared key before the track
+        // license can hold that lock. Short openings and seeks warm immediately.
+        let defer_warmup = start_secs == 0.0
+            && media.durations.first().is_some_and(|&d| d >= 6.0)
+            && media
+                .key_for(0)
+                .is_some_and(|k| k.eq_ignore_ascii_case(hls::PREFETCH_KEY));
         let canceller;
         let (reader, init) = if segment == 0 {
             let download = match head {
@@ -737,7 +746,9 @@ impl<D: SampleDecryptor> AudioStream<D> {
                 None => Download::start_source(agent.clone(), source, 0, MAX_READ_AHEAD)?,
             };
             canceller = download.canceller();
-            warm_track_key(&decryptor, &media, &adam_id);
+            if !defer_warmup {
+                warm_track_key(&decryptor, &media, &adam_id);
+            }
             fmp4::Reader::new(download)?
         } else {
             let (init_at, init_len) = media
@@ -793,6 +804,7 @@ impl<D: SampleDecryptor> AudioStream<D> {
             adam_id,
             decryptor,
             armed: None,
+            defer_warmup,
             segment,
             pending: None,
             cut,
@@ -847,6 +859,16 @@ impl<D: SampleDecryptor> AudioStream<D> {
                 self.segment += 1;
             }
             self.decrypt(&mut fragment)?;
+            // Three seconds fit inside the four-second PCM ring. On a fast
+            // connection this is decoded long before the listener reaches it.
+            if self.defer_warmup
+                && self.cut.base.is_some_and(|base| {
+                    fragment.decode_time.saturating_sub(base) >= 3 * u64::from(self.init.timescale)
+                })
+            {
+                self.defer_warmup = false;
+                warm_track_key(&self.decryptor, &self.media, &self.adam_id);
+            }
             if let Some(index) = self.cut.first_packet(&fragment) {
                 self.pending = Some((fragment, index));
             }

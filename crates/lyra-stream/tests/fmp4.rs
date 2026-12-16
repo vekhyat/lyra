@@ -9,7 +9,7 @@ use lyra_stream::{
     Error, SampleDecryptor,
     catalog::Song,
     hls::{AacVariant, AlacVariant, CbcsMedia},
-    stream::{AudioStream, Selected, Track},
+    stream::{AudioStream, Download, Selected, Track},
 };
 
 const KEY: [u8; 16] = *b"0123456789abcdef";
@@ -399,9 +399,15 @@ fn encrypt_sample(sample: &mut [u8], subs: &[(u16, u32)], crypt: usize, skip: us
 #[derive(Default)]
 struct Soft {
     calls: Vec<usize>,
+    warmups: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl SampleDecryptor for Soft {
+    fn warm_key(&self, _: &str, _: &str) {
+        self.warmups
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
     fn open_key(&mut self, _adam_id: &str, _key_uri: &str) -> lyra_stream::Result<()> {
         Ok(())
     }
@@ -1165,7 +1171,8 @@ fn playback_reaches_prefill_packets_before_the_rest_of_the_fragment_arrives() {
     file.extend(fragment(&spec, file.len() as u64));
     let split = file.len() - (plain.len() - 2) * 15_000;
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let track = test_track(format!("http://{}/song", listener.local_addr().unwrap()));
+    let mut track = test_track(format!("http://{}/song", listener.local_addr().unwrap()));
+    track.media.key_uris = vec![lyra_stream::hls::PREFETCH_KEY.into(), "test-key".into()];
     let (release, gate) = mpsc::channel();
     let server = thread::spawn(move || {
         let (mut socket, _) = listener.accept().unwrap();
@@ -1187,16 +1194,16 @@ fn playback_reaches_prefill_packets_before_the_rest_of_the_fragment_arrives() {
         early
     });
     let start = Instant::now();
-    let mut stream = AudioStream::open(
-        &ureq::Agent::new_with_defaults(),
-        &track,
-        Soft::default(),
-        0.0,
-    )
-    .unwrap();
+    let decryptor = Soft::default();
+    let warmups = decryptor.warmups.clone();
+    let agent = ureq::Agent::new_with_defaults();
+    // Keep synthetic packets out of the user's disk cache.
+    let body = Download::start(agent.clone(), track.media.file_url.clone(), 0).unwrap();
+    let mut stream = AudioStream::open_with(&agent, &track, decryptor, 0.0, Some(body)).unwrap();
     for (i, expected) in plain.iter().enumerate() {
         assert_eq!(stream.next_packet().unwrap().as_ref(), Some(expected));
         if i == 1 {
+            assert_eq!(warmups.load(std::sync::atomic::Ordering::Relaxed), 0);
             eprintln!(
                 "two packets after {:?}, prefix {split} bytes",
                 start.elapsed()
@@ -1205,6 +1212,7 @@ fn playback_reaches_prefill_packets_before_the_rest_of_the_fragment_arrives() {
         }
     }
     assert_eq!(stream.next_packet().unwrap(), None);
+    assert_eq!(warmups.load(std::sync::atomic::Ordering::Relaxed), 1);
     assert!(server.join().unwrap(), "decoder waited for the entire mdat");
 }
 
