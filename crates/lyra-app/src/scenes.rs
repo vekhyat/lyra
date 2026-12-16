@@ -170,6 +170,12 @@ pub static SCENES: &[Scene] = &[
         };
         s.go(Page::Settings);
     }),
+    ("settings-update", |s| {
+        s.boot();
+        s.update.install = crate::update::Install::AppImage("/tmp/Lyra.AppImage".into());
+        s.update.ui = crate::app::UpdateUi::Available(crate::update::Release::preview("0.3.0"));
+        s.go(Page::Settings);
+    }),
     ("settings-code", |s| {
         s.boot();
         s.go(Page::Settings);

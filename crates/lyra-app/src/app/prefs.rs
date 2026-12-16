@@ -81,6 +81,8 @@ pub struct Saved {
     pub miniplayer_on_top: bool,
     /// Show desktop notifications on track change while Lyra is unfocused.
     pub notifications: bool,
+    /// Check GitHub for a newer Lyra automatically.
+    pub check_updates: bool,
 }
 
 impl Default for Saved {
@@ -107,6 +109,7 @@ impl Default for Saved {
             miniplayer_style: MiniStyle::Square,
             miniplayer_on_top: false,
             notifications: false,
+            check_updates: true,
         }
     }
 }
@@ -148,6 +151,7 @@ impl Lyra {
             miniplayer_style: self.mini.style,
             miniplayer_on_top: self.mini.on_top,
             notifications: self.notifications,
+            check_updates: self.auto_update_check,
         };
         if saved == self.saved {
             return;
@@ -199,6 +203,7 @@ pub fn saved_from_value(value: &serde_json::Value) -> Saved {
         miniplayer_style: json_field(value, "miniplayer_style", fallback.miniplayer_style),
         miniplayer_on_top: json_field(value, "miniplayer_on_top", fallback.miniplayer_on_top),
         notifications: json_field(value, "notifications", fallback.notifications),
+        check_updates: json_field(value, "check_updates", fallback.check_updates),
     }
 }
 

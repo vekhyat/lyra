@@ -39,11 +39,13 @@ mod search;
 mod sound;
 mod startup;
 mod station;
+mod updates;
 
 pub use account::{AccountUi, DrmUi, SettingsState};
 pub use playlists::{PlaylistDrag, PlaylistMenu, apply_track_order, is_favorite_songs};
 pub use prefs::{Appearance, Saved, load_saved};
 pub use sound::TrackInfoSheet;
+pub use updates::UpdateUi;
 
 // ── Navigation ───────────────────────────────────────────────────────────────
 
@@ -313,6 +315,10 @@ pub struct Lyra {
     last_notified_track: Option<String>,
     last_window_title: String,
     tray: Option<TrayController>,
+    /// Software Update: the latest release and any install in progress.
+    pub update: updates::UpdateState,
+    /// Check GitHub for a newer Lyra at launch and twice a day.
+    pub auto_update_check: bool,
 }
 
 impl Lyra {
@@ -450,6 +456,7 @@ impl Lyra {
                 controls_pinned: false,
             },
             notifications: saved.notifications,
+            auto_update_check: saved.check_updates,
             saved,
             placement_dirty: false,
             window_handle: None,
@@ -458,6 +465,7 @@ impl Lyra {
             last_notified_track: None,
             last_window_title: "Lyra".into(),
             tray: None,
+            update: updates::UpdateState::default(),
         }
     }
 
@@ -561,6 +569,7 @@ impl Lyra {
         self.prefetch_startup_art();
         self.boot_downloads();
         self.restore_account();
+        self.boot_updates();
     }
 
     // ── Navigation ──────────────────────────────────────────────────────────
