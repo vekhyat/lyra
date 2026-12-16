@@ -207,7 +207,9 @@ impl<R: Read> Reader<R> {
             sample.range = sample.range.start - start..sample.range.end - start;
             len = sample.range.end;
             batch.samples.push(sample);
-            if ticks * 16 >= u64::from(self.init.timescale) {
+            // Some files omit sample durations. Still deliver packets after
+            // one 64 KiB download chunk instead of waiting for the whole box.
+            if ticks * 16 >= u64::from(self.init.timescale) || len >= 64 << 10 {
                 break;
             }
         }

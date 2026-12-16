@@ -315,7 +315,17 @@ fn loopback_stream() {
                 }
             }
             socket.write_all(header.as_bytes()).unwrap();
-            socket.write_all(&bytes).unwrap();
+            // The first-packet benchmark drops the stream while the rest of
+            // the body is still in flight. The full-download case checks size.
+            if let Err(e) = socket.write_all(&bytes) {
+                assert!(
+                    matches!(
+                        e.kind(),
+                        std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::BrokenPipe
+                    ),
+                    "{e}"
+                );
+            }
         }
     });
 
