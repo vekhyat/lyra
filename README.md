@@ -50,7 +50,7 @@ release, installs Lyra into your home folder, and adds **Lyra** to your applicat
 curl -fsSL https://raw.githubusercontent.com/vekhyat/lyra/main/install.sh | bash
 ```
 
-To update later, run the same command again. To uninstall (keeps your account and settings safe):
+Lyra updates itself: when a new release is out, **Settings → Software update** downloads it, checks it against the release's SHA256SUMS and puts it in place (AppImage or one-line install). Running the install command again also updates. To uninstall (keeps your account and settings safe):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/vekhyat/lyra/main/install.sh | bash -s -- --uninstall

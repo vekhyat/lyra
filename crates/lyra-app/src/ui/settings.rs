@@ -4,7 +4,7 @@ use lyra_core::QualityPref;
 use rune::{Color, El, col, el, row, secret_input, text, text_input};
 
 use super::pages::page_header;
-use crate::app::{AccountUi, Appearance, DrmUi, Load, Lyra};
+use crate::app::{AccountUi, Appearance, DrmUi, Load, Lyra, UpdateUi};
 use crate::icons;
 use crate::theme::{self, Theme};
 use crate::ui::kit::{self, accent_btn, rise, secondary_btn};
@@ -23,6 +23,123 @@ pub(super) fn page(s: &Lyra, w: f32, t: Theme) -> El {
         .child(rise(super::sound::playback_card(s, t), 2))
         .child(rise(appearance_card(s, t), 3))
         .child(rise(desktop_card(s, t), 4))
+        .child(rise(update_card(s, t), 5))
+}
+
+/// Software Update: the running version, the latest release, and installing it in place.
+fn update_card(s: &Lyra, t: Theme) -> El {
+    let version = crate::update::CURRENT;
+    let mut c = kit::surface_card("update", t).child(card_head(
+        "Software update",
+        &format!("You're running Lyra {version}."),
+        t,
+    ));
+    let line = |dot: Color, msg: String| {
+        row()
+            .gap(12.0)
+            .center_y()
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+            .child(status_dot(dot))
+            .child(
+                text(msg)
+                    .font(theme::BODY)
+                    .color(t.text2)
+                    .grow(1.0)
+                    .shrink()
+                    .wrap(),
+            )
+    };
+    let check = || {
+        secondary_btn("update-check", None, "Check now", t)
+            .on_press(|s: &mut Lyra| s.check_for_updates())
+    };
+    let notes = |page: String| {
+        secondary_btn("update-notes", None, "What's new", t).on_press(
+            move |_: &mut Lyra, tx: &mut rune::Tx| {
+                let _ = tx.open_url(&page);
+            },
+        )
+    };
+    let status = row()
+        .key("update-status")
+        .role("status")
+        .w_full()
+        .min_h(36.0)
+        .flex_wrap()
+        .gap(10.0)
+        .center_y();
+    let status = match &s.update.ui {
+        UpdateUi::Idle => status
+            .child(line(t.text3, "Check whether a newer Lyra is out.".into()))
+            .child(check()),
+        UpdateUi::Checking => status.child(line(t.amber, "Checking for updates…".into())),
+        UpdateUi::UpToDate => status
+            .child(line(t.green, "Lyra is up to date.".into()))
+            .child(check()),
+        UpdateUi::Available(r) => {
+            let row = status
+                .child(line(t.accent, format!("Lyra {} is available.", r.version)))
+                .child(notes(r.page.clone()));
+            if s.update.install.can_update() {
+                row.child(
+                    accent_btn("update-install", None, "Update", t)
+                        .on_press(|s: &mut Lyra| s.install_update()),
+                )
+            } else {
+                let page = r.page.clone();
+                row.child(accent_btn("update-download", None, "Download", t).on_press(
+                    move |_: &mut Lyra, tx: &mut rune::Tx| {
+                        let _ = tx.open_url(&page);
+                    },
+                ))
+            }
+        }
+        UpdateUi::Installing(r, progress) => {
+            let msg = match progress.fraction() {
+                Some(f) if f >= 1.0 => format!("Installing Lyra {}…", r.version),
+                Some(f) => format!("Downloading Lyra {}… {:.0}%", r.version, f * 100.0),
+                None => format!("Downloading Lyra {}…", r.version),
+            };
+            status.child(line(t.amber, msg))
+        }
+        UpdateUi::Ready(r) => status
+            .child(line(
+                t.green,
+                format!(
+                    "Lyra {} is installed. Restart to start using it.",
+                    r.version
+                ),
+            ))
+            .child(
+                accent_btn("update-restart", None, "Restart Lyra", t)
+                    .on_press(|s: &mut Lyra, tx: &mut rune::Tx| s.restart_for_update(tx)),
+            ),
+        UpdateUi::Failed(msg) => status.child(line(t.red, msg.clone())).child(
+            secondary_btn("update-retry", None, "Try again", t)
+                .on_press(|s: &mut Lyra| s.check_for_updates()),
+        ),
+    };
+    c = c.child(status);
+    if matches!(s.update.ui, UpdateUi::Available(_)) && !s.update.install.can_update() {
+        c = c.child(
+            text("This copy of Lyra can't replace itself (it was built from source, installed by a package manager, or lives in a folder Lyra can't write to). Download the new release, or update it the way you installed it.")
+                .font(theme::SMALL)
+                .color(t.text3)
+                .w_full()
+                .wrap(),
+        );
+    }
+    c.child(el().w_full().h(t.hair).fill(t.sep_subtle))
+        .child(toggle_row(
+            "update-auto-switch",
+            "Check for updates automatically",
+            "Lyra asks GitHub for the latest release when it opens and twice a day. Nothing about you or your library is sent.",
+            s.auto_update_check,
+            t,
+            |s| s.toggle_auto_update_check(),
+        ))
 }
 
 pub(super) fn card_head(title: &str, body: &str, t: Theme) -> El {
