@@ -826,14 +826,13 @@ fn audio_err(e: lyra_audio::Error) -> Error {
     Error::Engine(e.to_string())
 }
 
-/// Playback needs FairPlay keys even for AAC, so a web library session alone cannot start
-/// a stream. Say what to do instead of showing the generic "not signed in" error while the
-/// account card reads Signed in.
+/// Playback needs FairPlay keys even for AAC, so a library session alone cannot start a
+/// stream. Say what to do instead of the generic "not signed in" error.
 fn playback_open_error(e: Error) -> Error {
     match e {
-        Error::Unauthorized => Error::Other(
-            "Sign in with your Apple ID under Settings → Lossless audio to play music. Signing in on the web only loads your library.".into(),
-        ),
+        Error::Unauthorized => {
+            Error::Other("Sign in with your Apple ID in Settings to play music.".into())
+        }
         e => e,
     }
 }
@@ -1342,8 +1341,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         match result {
             Err(Error::Other(msg)) => {
-                assert!(msg.contains("Settings → Lossless audio"), "{msg}");
-                assert!(msg.contains("only loads your library"), "{msg}");
+                assert!(msg.contains("Apple ID in Settings"), "{msg}");
             }
             other => panic!("expected a sign-in hint, got {other:?}"),
         }

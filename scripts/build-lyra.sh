@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # build-lyra.sh — end-to-end build of Lyra into dist/lyra/:
 #   1. libhybris (the Android linker), its linker shim and the Android stubs
-#   2. Rust desktop client and sign-in helper (dist/lyra/lyra, dist/lyra/lyra-signin)
+#   2. Rust desktop client (dist/lyra/lyra)
 #
 # Usage: scripts/build-lyra.sh [OUT_DIR]
 
@@ -42,9 +42,9 @@ install -m 644 "$REPO/android/hybris-linker/q.so" "$OUT/hybris-linker/q.so"
 install -m 755 "$REPO/scripts/fetch-fairplay-libs.sh" "$OUT/fetch-fairplay-libs.sh"
 install -m 644 "$REPO/android/fairplay-libs.lock" "$OUT/fairplay-libs.lock"
 
-# ── 2. Build Rust binaries (lyra + lyra-signin) ──────────────────────────────
-echo "==> Building Rust release binaries (lyra-app, lyra-signin)..."
-CARGO_ARGS=(build --release --manifest-path "$REPO/Cargo.toml" -p lyra-app -p lyra-signin)
+# ── 2. Build the Rust binary (lyra) ──────────────────────────────────────────
+echo "==> Building the Rust release binary (lyra-app)..."
+CARGO_ARGS=(build --release --manifest-path "$REPO/Cargo.toml" -p lyra-app)
 if [ -n "${CARGO_BUILD_JOBS:-}" ]; then
     CARGO_ARGS+=(-j "$CARGO_BUILD_JOBS")
 fi
@@ -52,8 +52,7 @@ cargo "${CARGO_ARGS[@]}"
 
 TARGET_DIR="${CARGO_TARGET_DIR:-$REPO/target}"
 cp "$TARGET_DIR/release/lyra" "$OUT/lyra"
-cp "$TARGET_DIR/release/lyra-signin" "$OUT/lyra-signin"
-chmod +x "$OUT/lyra" "$OUT/lyra-signin"
+chmod +x "$OUT/lyra"
 
 echo "==> Lyra build complete → $OUT"
-ls -lh "$OUT/lyra" "$OUT/lyra-signin" "$OUT/libhybris-core.so"
+ls -lh "$OUT/lyra" "$OUT/libhybris-core.so"

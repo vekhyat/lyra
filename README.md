@@ -165,16 +165,16 @@ distro's native libraries:
 # Ubuntu / Debian
 sudo apt-get install -y build-essential pkg-config \
   libpipewire-0.3-dev libclang-dev libxkbcommon-dev libwayland-dev libx11-dev \
-  libvulkan-dev libfontconfig1-dev libwebkit2gtk-4.1-dev libgtk-3-dev
+  libvulkan-dev libfontconfig1-dev
 
 # Arch Linux
 sudo pacman -S base-devel pipewire clang libxkbcommon wayland libx11 \
-  vulkan-icd-loader fontconfig webkit2gtk-4.1 gtk3
+  vulkan-icd-loader fontconfig
 
 # Fedora
 sudo dnf install gcc gcc-c++ make pkg-config \
   pipewire-devel clang-devel libxkbcommon-devel wayland-devel libX11-devel \
-  vulkan-loader-devel fontconfig-devel webkit2gtk4.1-devel gtk3-devel
+  vulkan-loader-devel fontconfig-devel
 ```
 
 Clone and build:
@@ -209,7 +209,6 @@ crates/
   lyra-audio      Symphonia ALAC/AAC decoder, PipeWire output, standalone CLI
   lyra-mpris      MPRIS2 D-Bus media controls
   lyra-scrobble   Optional Last.fm scrobbling with offline queue
-  lyra-signin     Isolated WebKitGTK fallback web sign-in helper (wry/tao)
   lyra-app        The `lyra` binary and GPU-accelerated Rune UI
 android/          libhybris runtime, linker shim, Android stubs, pinned FairPlay lockfile
 packaging/        Linux desktop entry and scalable SVG app icon

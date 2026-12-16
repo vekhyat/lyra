@@ -7,7 +7,6 @@ members = [
     "crates/lyra-fairplay",
     "crates/lyra-player",
     "crates/lyra-apple",
-    "crates/lyra-signin",
     "crates/lyra-mpris",
     "crates/lyra-scrobble",
     "crates/lyra-app",

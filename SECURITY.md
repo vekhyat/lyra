@@ -11,8 +11,8 @@ libraries at runtime:
 - **FairPlay libraries:** Downloaded directly from HTTPS sources pinned to exact commits in
   [`android/fairplay-libs.lock`](android/fairplay-libs.lock). Every file is verified against
   its pinned SHA-256 checksum before being moved into place.
-- **Sign-in isolation:** Fallback web sign-in runs in a separate `lyra-signin` helper
-  process using a nonce-protected handoff.
+- **Sign-in:** Lyra has one sign-in, the in-process Apple ID sign-in. The password goes only
+  to Apple, is dropped from memory once the request is made, and is never saved.
 
 ## Reporting a Vulnerability
 

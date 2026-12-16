@@ -76,26 +76,21 @@ fn looks_like_apple_401(msg: &str) -> bool {
         && !lower.contains("x-api-token")
 }
 
-/// The library session. The native Apple ID sign-in (progress in [`DrmUi`]) is the default;
-/// `SigningIn` is the web sign-in window, kept as the fallback.
+/// The library session. There is one sign-in: the Apple ID sign-in (progress in [`DrmUi`])
+/// opens the FairPlay session every stream needs, and its token is also the library session.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum AccountUi {
     #[default]
     SignedOut,
-    /// The `lyra-signin` web window is open.
-    SigningIn,
     /// The Apple ID sign-in finished; its token is becoming the library session.
     Linking,
     SignedIn {
         storefront: String,
     },
-    /// The Apple ID sign-in worked (lossless is on) but the library could not use it.
-    /// `rejected`: Apple Music API refused the token, so only the web sign-in can help.
+    /// The Apple ID sign-in worked (music plays) but the library could not use it.
     LinkFailed {
         message: String,
-        rejected: bool,
     },
-    Failed(String),
 }
 
 pub struct SettingsState {
@@ -378,8 +373,8 @@ impl Lyra {
         matches!(&self.settings.lossless, Load::Ready(l) if l.active)
     }
 
-    /// One Apple ID sign-in serves lossless and the library. Without the FairPlay runtime
-    /// (or a DRM-capable player) it cannot, and the web sign-in is the default instead.
+    /// The Apple ID sign-in can run: the FairPlay libraries are installed and the player has
+    /// a DRM layer. Without them nothing can play, so there is nothing to sign in to.
     pub fn native_sign_in_available(&self) -> bool {
         !self.settings.runtime_missing && !self.settings.installing && self.lossless_available()
     }
@@ -621,14 +616,12 @@ impl Lyra {
             }
             Err(LinkError::Rejected) => {
                 self.settings.account = AccountUi::LinkFailed {
-                    message: "Apple Music didn't accept this sign-in for your library. Lossless is on; sign in on the web to load your library.".into(),
-                    rejected: true,
+                    message: "Apple Music didn't accept this Apple ID for your library. Music still plays. Try again, or sign out and sign in again.".into(),
                 };
             }
             Err(LinkError::Failed(msg)) => {
                 self.settings.account = AccountUi::LinkFailed {
-                    message: format!("Lossless is on, but your library couldn't load: {msg}"),
-                    rejected: false,
+                    message: format!("Music plays, but your library couldn't load: {msg}"),
                 };
             }
         }
@@ -650,50 +643,8 @@ impl Lyra {
         self.link_drm_account();
     }
 
-    /// Fallback: runs `lyra-signin` (the music.apple.com web window next to this executable),
-    /// stores the tokens it prints in the OS credential store and hands them to both services.
-    /// All off the UI thread.
-    pub fn sign_in_web(&mut self) {
-        self.settings.account = AccountUi::SigningIn;
-        self.spawn(
-            "apple sign-in",
-            |be| {
-                let mut creds = crate::account::run_signin(be.mock)?;
-                be.apply_credentials(&creds).map_err(|e| e.to_string())?;
-                let storefront = be
-                    .account_storefront()
-                    .unwrap_or_else(|_| creds.storefront.clone());
-                if !storefront.is_empty() && storefront != creds.storefront {
-                    creds.storefront = storefront.clone();
-                    let _ = be.apply_credentials(&creds);
-                }
-                if !be.mock {
-                    crate::account::store(&creds);
-                }
-                Ok::<_, String>((creds, storefront))
-            },
-            |s, r| {
-                match r {
-                    Ok((creds, storefront)) => {
-                        s.session_expired = false;
-                        s.settings.session_notice = None;
-                        s.settings.creds = Credentials {
-                            storefront: storefront.clone(),
-                            ..creds
-                        };
-                        s.settings.account = AccountUi::SignedIn { storefront };
-                        s.refresh_lossless();
-                        s.reload_for_account();
-                    }
-                    Err(e) => s.settings.account = AccountUi::Failed(e),
-                }
-                true
-            },
-        );
-    }
-
-    /// Signs out of both: the library session (OS store and fallback file) and, when the
-    /// player has a DRM layer, the Apple ID that unlocks lossless.
+    /// Signs out of the Apple ID: the library session (OS store and fallback file) and the
+    /// player's FairPlay session.
     pub fn sign_out(&mut self) {
         self.settings.creds = Credentials::default();
         self.settings.account = AccountUi::SignedOut;
@@ -729,7 +680,7 @@ impl Lyra {
             |s, drm_out| {
                 s.settings.drm = match drm_out {
                     Ok(()) => DrmUi::Idle,
-                    Err(e) => DrmUi::Failed(format!("Couldn't turn off lossless: {e}")),
+                    Err(e) => DrmUi::Failed(format!("Couldn't sign out of your Apple ID: {e}")),
                 };
                 s.refresh_lossless();
                 s.reload_for_account();
@@ -859,7 +810,12 @@ mod tests {
         demo.sync = true;
         demo.boot();
         assert!(!demo.settings.creds.signed_in());
-        demo.sign_in_web();
+        demo.settings.apple_id = TextEdit::new("me@example.com");
+        demo.settings.password = SecretInput::new(String::from("demo")).single_line();
+        demo.sign_in();
+        assert!(demo.on_code_step());
+        demo.settings.code = TextEdit::new("123456");
+        demo.drm_submit_code();
         assert_eq!(demo.settings.creds.media_user_token, "mock");
         assert!(matches!(demo.settings.account, AccountUi::SignedIn { .. }));
 
@@ -1183,27 +1139,27 @@ mod tests {
     }
 
     #[test]
-    fn refused_library_token_offers_the_web_sign_in() {
+    fn refused_library_token_can_be_retried() {
         let (mut app, _) = with_drm(FakeDrm::default());
         app.on_link_result(Err(crate::account::LinkError::Rejected));
         assert!(matches!(
-            app.settings.account,
-            AccountUi::LinkFailed { rejected: true, .. }
+            &app.settings.account,
+            AccountUi::LinkFailed { message } if message.contains("Try again")
         ));
         assert!(!app.settings.creds.signed_in());
-        // The web fallback still completes a library session.
-        app.sign_in_web();
+        // Trying again links the same Apple ID sign-in.
+        app.link_drm_account();
         assert!(matches!(app.settings.account, AccountUi::SignedIn { .. }));
 
         app.on_link_result(Err(crate::account::LinkError::Failed("offline".into())));
         assert!(matches!(
             &app.settings.account,
-            AccountUi::LinkFailed { rejected: false, message } if message.contains("offline")
+            AccountUi::LinkFailed { message } if message.contains("offline")
         ));
     }
 
     #[test]
-    fn missing_runtime_makes_the_web_sign_in_the_default() {
+    fn missing_runtime_blocks_the_sign_in() {
         let (mut app, fake) = with_drm(FakeDrm::default());
         app.settings.runtime_missing = true;
         assert!(!app.native_sign_in_available());

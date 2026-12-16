@@ -207,7 +207,7 @@ else
 fi
 
 [ -d "$PAYLOAD_DIR" ] || die "payload directory not found: $PAYLOAD_DIR (run 'make build' first)"
-for req in lyra lyra-signin libhybris-core.so NOTICE.libhybris; do
+for req in lyra libhybris-core.so NOTICE.libhybris; do
     [ -f "$PAYLOAD_DIR/$req" ] || die "missing required file '$req' in $PAYLOAD_DIR"
 done
 [ -f "$PKG_DIR/lyra.svg" ] || die "missing icon file: $PKG_DIR/lyra.svg"
@@ -220,7 +220,7 @@ mkdir -p "$LIB_DIR" "$BIN_DIR" "$APPS_DIR" "$ICON_THEME_DIR/scalable/apps"
 rm -rf "$LIB_DIR"
 mkdir -p "$LIB_DIR"
 
-for item in lyra lyra-signin libhybris-core.so NOTICE.libhybris; do
+for item in lyra libhybris-core.so NOTICE.libhybris; do
     cp -a "$PAYLOAD_DIR/$item" "$LIB_DIR/"
 done
 if [ -d "$PAYLOAD_DIR/hybris-linker" ]; then
@@ -238,10 +238,10 @@ fi
 if [ -f "$LICENSE_FILE" ]; then
     install -m 644 "$LICENSE_FILE" "$LIB_DIR/LICENSE"
 fi
-chmod +x "$LIB_DIR/lyra" "$LIB_DIR/lyra-signin"
+chmod +x "$LIB_DIR/lyra"
 
 # Launcher symlink: Linux resolves /proc/self/exe to $LIB_DIR/lyra so sibling
-# dependencies such as lyra-signin and libhybris-core.so resolve automatically.
+# dependencies such as libhybris-core.so resolve automatically.
 ln -sfn "../lib/lyra/lyra" "$BIN_DIR/lyra"
 
 # Desktop entry

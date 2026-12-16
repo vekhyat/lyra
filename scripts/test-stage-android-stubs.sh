@@ -18,7 +18,7 @@ fail() {
 
 payload="$WORK/payload"
 mkdir -p "$payload/android-stubs" "$payload/hybris-linker"
-for bin in lyra lyra-signin libhybris-core.so NOTICE.libhybris; do
+for bin in lyra libhybris-core.so NOTICE.libhybris; do
     printf 'fake-payload %s\n' "$bin" > "$payload/$bin"
     chmod 755 "$payload/$bin"
 done
