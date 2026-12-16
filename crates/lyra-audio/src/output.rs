@@ -111,35 +111,30 @@ fn play_at_rate(
     let done = Arc::new(AtomicBool::new(false));
     thread::scope(|scope| {
         let finished = done.clone();
+        let (ready, start) = std::sync::mpsc::channel();
         let worker = match thread::Builder::new()
             .name("lyra-decode".into())
             // Streamed packets decrypt on this thread inside FairPlay's native code.
             .stack_size(lyra_fairplay::FFI_STACK_SIZE)
             .spawn_scoped(scope, move || {
-                let result = feed(decoder, writer, controls, carry, first, rate);
+                let result = feed(decoder, writer, controls, carry, first, rate, ready);
                 finished.store(true, Ordering::Release);
                 result
             }) {
             Ok(worker) => worker,
             Err(e) => return (Err(e.into()), Ok(())),
         };
-        // Start playback once 125 ms is buffered; the decode thread keeps filling
-        // the rest of the 4-second ring buffer ahead in the background.
-        let prefill = (rate as usize / 8).max(1);
-        while reader.slots() < prefill
-            && !worker.is_finished()
-            && !controls.stopped.load(Ordering::Acquire)
-        {
-            thread::sleep(Duration::from_millis(2));
-        }
-        // Moving the consumer into render drops it on any output error and
-        // wakes a producer that would otherwise wait forever for room.
+        // A short track, error or panic drops the sender before reaching
+        // prefill. In that case render whatever the decoder did produce.
+        let _ = start.recv();
         let result = if controls.stopped.load(Ordering::Acquire) || reader.is_empty() {
             drop(reader);
             Ok(())
         } else {
             render(rate, output, reader, done, controls)
         };
+        // The consumer is gone. Wake a full-ring producer immediately on skip.
+        worker.thread().unpark();
         let fed = worker.join().map_err(|_| Error::Worker).and_then(|r| r);
         (fed, result)
     })
@@ -152,9 +147,14 @@ fn feed(
     carry: Vec<[i32; 2]>,
     first: bool,
     rate: u32,
+    ready: std::sync::mpsc::Sender<()>,
 ) -> Result<Fed> {
     let mut any = !first;
-    if !push(&mut writer, &carry, controls) {
+    let mut prefill = Prefill {
+        left: (rate as usize / 8).max(1),
+        ready,
+    };
+    if !push(&mut writer, &carry, controls, &mut prefill) {
         return Ok(Fed::End);
     }
     while let Some(block) = decoder.next_pcm()? {
@@ -163,7 +163,12 @@ fn feed(
             let samples = block.samples.as_chunks::<2>().0.to_vec();
             return Ok(Fed::Rate(decoder, samples));
         }
-        if !push(&mut writer, block.samples.as_chunks::<2>().0, controls) {
+        if !push(
+            &mut writer,
+            block.samples.as_chunks::<2>().0,
+            controls,
+            &mut prefill,
+        ) {
             return Ok(Fed::End);
         }
     }
@@ -173,16 +178,42 @@ fn feed(
     Ok(Fed::End)
 }
 
+/// Wake the output worker once 125 ms of PCM is ready. Nothing in the
+/// realtime callback touches this channel.
+struct Prefill {
+    left: usize,
+    ready: std::sync::mpsc::Sender<()>,
+}
+
 /// Pushes every frame, waiting for room. False once playback stopped.
-fn push(writer: &mut Producer<[i32; 2]>, frames: &[[i32; 2]], controls: &Controls) -> bool {
+fn push(
+    writer: &mut Producer<[i32; 2]>,
+    frames: &[[i32; 2]],
+    controls: &Controls,
+    prefill: &mut Prefill,
+) -> bool {
     let mut remaining = frames;
     while !remaining.is_empty() {
         if controls.stopped.load(Ordering::Acquire) || writer.is_abandoned() {
             return false;
         }
+        let before = remaining.len();
         (_, remaining) = writer.push_partial_slice(remaining);
+        if prefill.left > 0 {
+            prefill.left = prefill.left.saturating_sub(before - remaining.len());
+            if prefill.left == 0 {
+                let _ = prefill.ready.send(());
+            }
+        }
         if !remaining.is_empty() {
-            thread::sleep(Duration::from_millis(2));
+            // With four seconds queued we can refill in batches. A paused
+            // stream consumes nothing, and resume starts with the ring full.
+            let ms = if controls.paused.load(Ordering::Acquire) {
+                200
+            } else {
+                40
+            };
+            thread::park_timeout(Duration::from_millis(ms));
         }
     }
     true
@@ -607,6 +638,26 @@ fn format_pod(rate: u32) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prefill_signals_once_even_when_a_block_is_larger_than_the_ring() {
+        let (mut writer, mut reader) = RingBuffer::new(4);
+        let (ready, start) = std::sync::mpsc::channel();
+        let controls = Controls::new(&Output::default());
+        let mut prefill = Prefill { left: 3, ready };
+        assert!(push(&mut writer, &[[1; 2]; 2], &controls, &mut prefill));
+        assert!(start.try_recv().is_err());
+        thread::scope(|scope| {
+            let worker = scope.spawn(|| push(&mut writer, &[[2; 2]; 5], &controls, &mut prefill));
+            let signalled = start.recv_timeout(Duration::from_secs(2)).is_ok();
+            reader.read_chunk(4).unwrap().commit_all();
+            worker.thread().unpark();
+            assert!(worker.join().unwrap());
+            assert!(signalled);
+        });
+        assert_eq!(reader.slots(), 3);
+        assert!(start.try_recv().is_err());
+    }
 
     #[test]
     fn render_pcm_preserves_channel_order_through_ring_wrap() {
