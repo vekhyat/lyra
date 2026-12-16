@@ -5,7 +5,12 @@ use std::io::Read;
 use aes::cipher::{BlockDecryptMut, BlockEncryptMut, KeyIvInit, generic_array::GenericArray};
 use lyra_stream::cbcs::decrypt_fragment;
 use lyra_stream::fmp4::{Fragment, Init, Reader};
-use lyra_stream::{Error, SampleDecryptor};
+use lyra_stream::{
+    Error, SampleDecryptor,
+    catalog::Song,
+    hls::{AacVariant, AlacVariant, CbcsMedia},
+    stream::{AudioStream, Selected, Track},
+};
 
 const KEY: [u8; 16] = *b"0123456789abcdef";
 const IV: [u8; 16] = *b"fedcba9876543210";
@@ -1103,4 +1108,144 @@ fn corrupted_bytes_never_panic() {
             }
         }
     }
+}
+
+fn test_track(file_url: String) -> Track {
+    Track {
+        song: Song {
+            id: "1".into(),
+            name: String::new(),
+            album: String::new(),
+            artist: String::new(),
+            duration_ms: 14952,
+            enhanced_hls: None,
+            audio_traits: vec![],
+        },
+        variant: Selected::Alac(AlacVariant {
+            url: String::new(),
+            rate: 44100,
+            bits: 16,
+        }),
+        aac: None,
+        media: CbcsMedia {
+            file_url,
+            key_uris: vec!["test-key".into()],
+            durations: vec![14.952],
+            ranges: vec![],
+            init_range: None,
+        },
+    }
+}
+
+#[test]
+fn playback_reaches_prefill_packets_before_the_rest_of_the_fragment_arrives() {
+    use std::{
+        io::Write,
+        net::TcpListener,
+        sync::mpsc,
+        thread,
+        time::{Duration, Instant},
+    };
+
+    // Two 4096-frame packets cover the output's 125 ms prefill at 44.1 kHz.
+    let plain: Vec<_> = (0..161).map(|i| sample(i, 15_000)).collect();
+    let mut samples = plain.clone();
+    for packet in &mut samples {
+        encrypt_sample(packet, &[], 0, 0);
+    }
+    let mut file = apple_init();
+    let spec = FragSpec::simple(
+        1,
+        None,
+        vec![TrunSpec {
+            samples,
+            durations: None,
+        }],
+    );
+    file.extend(fragment(&spec, file.len() as u64));
+    let split = file.len() - (plain.len() - 2) * 15_000;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let track = test_track(format!("http://{}/song", listener.local_addr().unwrap()));
+    let (release, gate) = mpsc::channel();
+    let server = thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        let mut request = Vec::new();
+        while !request.ends_with(b"\r\n\r\n") {
+            let mut byte = [0];
+            socket.read_exact(&mut byte).unwrap();
+            request.push(byte[0]);
+        }
+        write!(
+            socket,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+            file.len()
+        )
+        .unwrap();
+        socket.write_all(&file[..split]).unwrap();
+        let early = gate.recv_timeout(Duration::from_secs(1)).is_ok();
+        socket.write_all(&file[split..]).unwrap();
+        early
+    });
+    let start = Instant::now();
+    let mut stream = AudioStream::open(
+        &ureq::Agent::new_with_defaults(),
+        &track,
+        Soft::default(),
+        0.0,
+    )
+    .unwrap();
+    for (i, expected) in plain.iter().enumerate() {
+        assert_eq!(stream.next_packet().unwrap().as_ref(), Some(expected));
+        if i == 1 {
+            eprintln!(
+                "two packets after {:?}, prefix {split} bytes",
+                start.elapsed()
+            );
+            let _ = release.send(());
+        }
+    }
+    assert_eq!(stream.next_packet().unwrap(), None);
+    assert!(server.join().unwrap(), "decoder waited for the entire mdat");
+}
+
+#[test]
+fn aac_seek_keeps_preroll_across_batches_and_detects_a_truncated_tail() {
+    let mut file = apple_aac_init();
+    let mut samples: Vec<_> = (0..12).map(|i| sample(i, 100)).collect();
+    for packet in &mut samples {
+        encrypt_sample(packet, &[], 0, 0);
+    }
+    for (i, run) in samples.chunks(6).enumerate() {
+        let mut spec = FragSpec::simple(
+            i as u32 + 1,
+            None,
+            vec![TrunSpec {
+                samples: run.to_vec(),
+                durations: None,
+            }],
+        );
+        spec.tfhd_duration = Some(1024);
+        file.extend(fragment(&spec, file.len() as u64));
+    }
+    file.pop();
+    let temp = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(temp.path(), file).unwrap();
+    let mut track = test_track(url::Url::from_file_path(temp.path()).unwrap().into());
+    track.variant = Selected::Aac(AacVariant {
+        url: String::new(),
+        bitrate_kbps: 256,
+    });
+    // 2112 priming + 1024 skipped = 3136, 64 frames into the second batch.
+    let mut stream = AudioStream::open(
+        &lyra_stream::agent(),
+        &track,
+        Soft::default(),
+        1024.0 / 44100.0,
+    )
+    .unwrap();
+    for i in 2..9 {
+        assert_eq!(stream.next_packet().unwrap(), Some(sample(i, 100)));
+        assert_eq!(stream.discard_frames(), 1024 + 64);
+    }
+    assert!(matches!(stream.next_packet(), Err(Error::Mp4(_))));
 }

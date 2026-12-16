@@ -97,6 +97,8 @@ pub struct Reader<R: Read> {
     pos: u64,
     init: Init,
     next_decode_time: u64,
+    /// Unread contiguous samples of the current mdat, in reverse order for pop().
+    remaining: Option<Fragment>,
 }
 
 fn bad(msg: impl Into<String>) -> Error {
@@ -125,6 +127,7 @@ impl<R: Read> Reader<R> {
             pos: 0,
             init: Init::default(),
             next_decode_time: 0,
+            remaining: None,
         };
         for _ in 0..MAX_INIT_BOXES {
             let Some(h) = reader.read_header()? else {
@@ -152,6 +155,7 @@ impl<R: Read> Reader<R> {
             pos: position,
             init,
             next_decode_time: 0,
+            remaining: None,
         }
     }
 
@@ -166,6 +170,56 @@ impl<R: Read> Reader<R> {
 
     /// Next moof+mdat. Ok(None) at clean EOF. Skips styp/sidx/free/prft/emsg/uuid boxes between fragments.
     pub fn next_fragment(&mut self) -> Result<Option<Fragment>> {
+        self.read_fragment(false)
+    }
+
+    /// Playback only. Yield roughly 1/16 second at a time so a decoder can start
+    /// before a multi-megabyte mdat arrives. The bool marks a new HLS fragment:
+    /// batches within it share a key and must not advance the segment counter.
+    pub(crate) fn next_batch(&mut self) -> Result<Option<(Fragment, bool)>> {
+        let first = self.remaining.is_none();
+        let mut fragment = match self.remaining.take() {
+            Some(rest) => rest,
+            None => {
+                let Some(mut fragment) = self.read_fragment(true)? else {
+                    return Ok(None);
+                };
+                // Unknown lengths and non-contiguous layouts use the whole-box path.
+                if !fragment.data.is_empty() || fragment.samples.is_empty() {
+                    return Ok(Some((fragment, true)));
+                }
+                fragment.samples.reverse();
+                fragment
+            }
+        };
+        let mut batch = Fragment {
+            sequence: fragment.sequence,
+            decode_time: fragment.decode_time,
+            sample_description_index: fragment.sample_description_index,
+            samples: Vec::new(),
+            data: Vec::new(),
+        };
+        let start = fragment.samples.last().unwrap().range.start;
+        let mut ticks = 0u64;
+        let mut len = 0;
+        while let Some(mut sample) = fragment.samples.pop() {
+            ticks += u64::from(sample.duration);
+            sample.range = sample.range.start - start..sample.range.end - start;
+            len = sample.range.end;
+            batch.samples.push(sample);
+            if ticks * 16 >= u64::from(self.init.timescale) {
+                break;
+            }
+        }
+        fragment.decode_time = fragment.decode_time.saturating_add(ticks);
+        if !fragment.samples.is_empty() {
+            self.remaining = Some(fragment);
+        }
+        batch.data = self.read_box_data(*b"mdat", Some(len as u64))?;
+        Ok(Some((batch, first)))
+    }
+
+    fn read_fragment(&mut self, incremental: bool) -> Result<Option<Fragment>> {
         let mut moof: Option<(u64, Vec<u8>)> = None;
         loop {
             let Some(h) = self.read_header()? else {
@@ -187,8 +241,24 @@ impl<R: Read> Reader<R> {
                         return Err(bad(format!("mdat without a preceding moof at {}", h.start)));
                     };
                     let payload_start = self.pos;
-                    let data = self.read_body(&h)?;
-                    let frag = self.build_fragment(moof_start, &moof_body, payload_start, data)?;
+                    let Some(len) = h.body else {
+                        let data = self.read_body(&h)?;
+                        let mut frag = self.build_fragment(
+                            moof_start,
+                            &moof_body,
+                            payload_start,
+                            data.len() as u64,
+                        )?;
+                        frag.data = data;
+                        return Ok(Some(frag));
+                    };
+                    let mut frag =
+                        self.build_fragment(moof_start, &moof_body, payload_start, len)?;
+                    // Only stream tightly packed samples in file order. Other layouts
+                    // need random access, e.g. multiple truns with reordered offsets.
+                    if !incremental || !packed(&frag.samples, len) {
+                        frag.data = self.read_body(&h)?;
+                    }
                     return Ok(Some(frag));
                 }
                 other => {
@@ -270,14 +340,18 @@ impl<R: Read> Reader<R> {
     }
 
     fn read_body(&mut self, h: &TopHeader) -> Result<Vec<u8>> {
-        let limit = h.body.unwrap_or(MAX_BOX + 1);
-        let mut v = Vec::with_capacity(h.body.unwrap_or(0).min(MAX_BOX_PREALLOC) as usize);
+        self.read_box_data(h.typ, h.body)
+    }
+
+    fn read_box_data(&mut self, typ: [u8; 4], body: Option<u64>) -> Result<Vec<u8>> {
+        let limit = body.unwrap_or(MAX_BOX + 1);
+        let mut v = Vec::with_capacity(body.unwrap_or(0).min(MAX_BOX_PREALLOC) as usize);
         let n = (&mut self.input).take(limit).read_to_end(&mut v)?;
         self.pos += n as u64;
-        match h.body {
-            Some(len) if (n as u64) < len => Err(bad(format!("truncated '{}' box", fourcc(h.typ)))),
+        match body {
+            Some(len) if (n as u64) < len => Err(bad(format!("truncated '{}' box", fourcc(typ)))),
             None if n as u64 > MAX_BOX => {
-                Err(bad(format!("'{}' box larger than 64 MiB", fourcc(h.typ))))
+                Err(bad(format!("'{}' box larger than 64 MiB", fourcc(typ))))
             }
             _ => Ok(v),
         }
@@ -299,7 +373,7 @@ impl<R: Read> Reader<R> {
         moof_start: u64,
         moof: &[u8],
         payload_start: u64,
-        data: Vec<u8>,
+        payload_len: u64,
     ) -> Result<Fragment> {
         let mut sequence = 0;
         let mut traf = None;
@@ -324,7 +398,9 @@ impl<R: Read> Reader<R> {
         let tfhd = &traf.tfhd;
 
         let base = tfhd.base_data_offset.unwrap_or(moof_start);
-        let payload_end = payload_start + data.len() as u64;
+        let payload_end = payload_start
+            .checked_add(payload_len)
+            .ok_or_else(|| bad("mdat offset overflow"))?;
         let mut next = base;
         let sample_count = traf
             .truns
@@ -358,7 +434,9 @@ impl<R: Read> Reader<R> {
                     default_size
                 };
                 entries.skip(trun.trailing_bytes)?;
-                let end = next + u64::from(size);
+                let end = next
+                    .checked_add(u64::from(size))
+                    .ok_or_else(|| bad("sample offset overflow"))?;
                 if next < payload_start || end > payload_end {
                     return Err(bad(format!(
                         "sample {} (bytes {next}..{end}) outside mdat payload {payload_start}..{payload_end}",
@@ -391,10 +469,21 @@ impl<R: Read> Reader<R> {
             sequence,
             decode_time,
             sample_description_index,
-            data,
+            data: Vec::new(),
             samples,
         })
     }
+}
+
+fn packed(samples: &[Sample], len: u64) -> bool {
+    let mut next = 0;
+    for sample in samples {
+        if sample.range.start != next {
+            return false;
+        }
+        next = sample.range.end;
+    }
+    next as u64 == len
 }
 
 /// Assign senc IVs/subsamples to samples with bounds and consistency checks.

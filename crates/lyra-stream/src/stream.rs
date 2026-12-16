@@ -837,34 +837,41 @@ impl<D: SampleDecryptor> AudioStream<D> {
                 }
                 self.pending = None;
             }
-            let Some(mut fragment) = self.reader.next_fragment()? else {
+            let Some((mut fragment, first)) = self.reader.next_batch()? else {
                 return Ok(None);
             };
+            if first {
+                if self.init.tenc.is_some() {
+                    self.select_key(fragment.sample_description_index)?;
+                }
+                self.segment += 1;
+            }
             self.decrypt(&mut fragment)?;
             if let Some(index) = self.cut.first_packet(&fragment) {
                 self.pending = Some((fragment, index));
             }
-            self.segment += 1;
         }
     }
 
-    fn decrypt(&mut self, fragment: &mut fmp4::Fragment) -> Result<()> {
-        if self.init.tenc.is_none() {
-            return Ok(());
-        }
+    fn select_key(&mut self, description: u32) -> Result<()> {
         let key = self
             .media
-            .key_for_description(fragment.sample_description_index)
+            .key_for_description(description)
             .or_else(|| self.media.key_for(self.segment))
             .ok_or_else(|| Error::Playlist("no FairPlay key for this segment".into()))?
             .to_owned();
         if self.armed.as_deref() != Some(&key) {
             self.open_key(&key)?;
         }
+        Ok(())
+    }
+
+    fn decrypt(&mut self, fragment: &mut fmp4::Fragment) -> Result<()> {
         match cbcs::decrypt_fragment(&mut self.decryptor, &self.init, fragment) {
             Err(Error::StaleKey) => {
                 // A lease refresh freed the context; the library opens a fresh one.
                 log::info!("FairPlay key refreshed during playback");
+                let key = self.armed.take().ok_or(Error::StaleKey)?;
                 self.open_key(&key)?;
                 cbcs::decrypt_fragment(&mut self.decryptor, &self.init, fragment)
             }
