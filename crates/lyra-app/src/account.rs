@@ -1,6 +1,5 @@
-//! The library session: from the native Apple ID sign-in ([`link_drm_account`]: the player's
-//! DRM account token, checked against Apple Music API), or from the web sign-in fallback
-//! (the `lyra-signin` helper), saved in the OS credential store.
+//! The library session: the native Apple ID sign-in's DRM account token ([`link_drm_account`]),
+//! checked against Apple Music API and saved in the OS credential store.
 //! Every function here blocks; callers run them on workers. Tokens are never logged.
 //!
 //! The OS store is preferred. If it cannot be written (no Secret Service on Linux, for
@@ -10,26 +9,17 @@
 //! deleted, so a later read cannot sign the user back in.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 use lyra_core::{Credentials, DrmAccount, Error};
-use serde::Deserialize;
 
 const SERVICE: &str = "dev.lyra.apple-music";
+// Named for the web sign-in that came first. Kept so saved sessions still load.
 const ACCOUNT: &str = "web-session";
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SigninOutput {
-    developer_token: String,
-    media_user_token: String,
-    storefront: String,
-}
 
 /// Why the signed-in DRM account could not become the library session.
 #[derive(Debug, PartialEq, Eq)]
 pub enum LinkError {
-    /// Apple Music API answered 401/403 to the account's token: only the web sign-in helps.
+    /// Apple Music API answered 401/403 to the account's token.
     Rejected,
     /// Anything else (player, network). Retrying may work.
     Failed(String),
@@ -96,104 +86,6 @@ pub fn link_drm_account(svc: &impl AccountServices) -> Result<Credentials, LinkE
             Err(e)
         }
     }
-}
-
-/// Runs `lyra-signin [--data-dir <dir>]` from next to this executable and parses the one JSON
-/// line it prints. Exit 1 (or a signal, with no helper error) means the user closed the window;
-/// other failures carry a message on stderr.
-pub fn run_signin(mock: bool) -> Result<Credentials, String> {
-    if mock {
-        return Ok(Credentials {
-            developer_token: "mock".into(),
-            media_user_token: "mock".into(),
-            storefront: "us".into(),
-        });
-    }
-    if rune::is_headless() {
-        return Err("Sign-in requires a desktop window.".into());
-    }
-    let exe = std::env::current_exe().map_err(|e| format!("can't find lyra: {e}"))?;
-    let helper = exe.with_file_name(if cfg!(windows) {
-        "lyra-signin.exe"
-    } else {
-        "lyra-signin"
-    });
-    let data_dir = dirs::data_dir().map(|d| d.join("lyra").join("signin"));
-    run_helper(&helper, data_dir.as_deref())
-}
-
-fn run_helper(helper: &Path, data_dir: Option<&Path>) -> Result<Credentials, String> {
-    if !helper.exists() {
-        return Err("lyra-signin wasn't found next to lyra.".into());
-    }
-    let mut cmd = Command::new(helper);
-    if let Some(dir) = data_dir {
-        cmd.arg("--data-dir").arg(dir);
-    }
-    let out = cmd
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|e| format!("couldn't start lyra-signin: {e}"))?;
-    interpret(out.status.code(), &out.stdout, &out.stderr)
-}
-
-/// Exit 0 is a session. Exit 1 is a closed window. A signal with no `lyra-signin:` line is the
-/// same cancellation (the window manager or a dying keyring session can kill the helper). Any
-/// other status is a helper error; a `lyra-signin:` line wins over later GTK noise.
-fn interpret(code: Option<i32>, stdout: &[u8], stderr: &[u8]) -> Result<Credentials, String> {
-    let stderr = String::from_utf8_lossy(stderr);
-    match code {
-        Some(0) => parse_session(stdout),
-        Some(1) => Err("Sign-in was cancelled.".into()),
-        None => {
-            Err(lyra_signin_message(&stderr).unwrap_or_else(|| "Sign-in was cancelled.".into()))
-        }
-        _ => Err(stderr_error(&stderr)),
-    }
-}
-
-fn parse_session(stdout: &[u8]) -> Result<Credentials, String> {
-    let stdout = String::from_utf8_lossy(stdout);
-    let line = stdout
-        .lines()
-        .rev()
-        .find(|l| l.trim_start().starts_with('{'))
-        .unwrap_or("");
-    let parsed: SigninOutput = serde_json::from_str(line)
-        .map_err(|_| "lyra-signin returned an unreadable answer.".to_string())?;
-    let creds = Credentials {
-        developer_token: parsed.developer_token,
-        media_user_token: parsed.media_user_token,
-        storefront: parsed.storefront,
-    };
-    if !creds.signed_in() || creds.storefront.is_empty() {
-        return Err("lyra-signin returned an unreadable answer.".into());
-    }
-    Ok(creds)
-}
-
-fn lyra_signin_message(stderr: &str) -> Option<String> {
-    stderr.lines().rev().find_map(|line| {
-        let msg = line.trim().strip_prefix("lyra-signin:")?.trim();
-        if msg.is_empty() {
-            None
-        } else {
-            Some(msg.to_string())
-        }
-    })
-}
-
-fn stderr_error(stderr: &str) -> String {
-    lyra_signin_message(stderr).unwrap_or_else(|| {
-        stderr
-            .lines()
-            .rev()
-            .find(|l| !l.trim().is_empty())
-            .map(|l| l.trim().to_string())
-            .unwrap_or_else(|| "Sign-in failed.".into())
-    })
 }
 
 trait Vault {
@@ -427,10 +319,6 @@ fn remove_fallback(dir: Option<&Path>) {
 mod tests {
     use super::*;
 
-    fn session_json() -> &'static [u8] {
-        br#"{"developerToken":"eyJhbGciOiJub25lIn0.eyJleHAiOjF9.e30","mediaUserToken":"mut-token","storefront":"us"}"#
-    }
-
     fn creds(token: &str) -> Credentials {
         Credentials {
             developer_token: "eyJhbGciOiJub25lIn0.eyJleHAiOjF9.e30".into(),
@@ -595,89 +483,6 @@ mod tests {
         svc.account = Err(|| Error::Unauthorized);
         assert!(matches!(link_drm_account(&svc), Err(LinkError::Failed(_))));
         assert!(svc.applied.lock().unwrap().is_empty());
-    }
-
-    #[test]
-    fn cancelled_signin_ignores_a_session_on_stdout() {
-        let err = interpret(Some(1), session_json(), b"lyra-signin: closed\n").unwrap_err();
-        assert_eq!(err, "Sign-in was cancelled.");
-        let err = interpret(None, session_json(), b"").unwrap_err();
-        assert_eq!(err, "Sign-in was cancelled.");
-    }
-
-    #[test]
-    fn helper_error_prefers_its_own_line_over_later_gtk_noise() {
-        let stderr = b"lyra-signin: webview failed to start\n(process:1): Gtk-WARNING **: keyring unavailable\n";
-        assert_eq!(
-            interpret(Some(2), session_json(), stderr).unwrap_err(),
-            "webview failed to start"
-        );
-        assert_eq!(
-            interpret(Some(2), b"", b"\n").unwrap_err(),
-            "Sign-in failed."
-        );
-        assert_eq!(
-            interpret(None, b"", b"lyra-signin: missing GTK container\n").unwrap_err(),
-            "missing GTK container"
-        );
-    }
-
-    #[test]
-    fn success_parses_the_last_json_line_and_rejects_an_empty_session() {
-        let stdout = b"webkit: ready\n{\"developerToken\":\"eyJhbGciOiJub25lIn0.eyJleHAiOjF9.e30\",\"mediaUserToken\":\"mut-token\",\"storefront\":\"us\"}\n";
-        let creds = interpret(Some(0), stdout, b"Gtk-WARNING **: ignored\n").unwrap();
-        assert_eq!(creds.media_user_token, "mut-token");
-        assert_eq!(creds.storefront, "us");
-        let empty = br#"{"developerToken":"","mediaUserToken":"mut","storefront":"us"}"#;
-        assert!(interpret(Some(0), empty, b"").is_err());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn fake_helper_reports_cancel_and_errors_without_a_desktop() {
-        let dir = temp_config("helper");
-        let data = dir.join("webview");
-        let ok = write_helper(
-            &dir,
-            "ok",
-            "#!/bin/sh\nif [ \"$1\" != \"--data-dir\" ] || [ -z \"$2\" ]; then echo 'lyra-signin: missing data dir' >&2; exit 2; fi\nprintf '%s\\n' '{\"developerToken\":\"eyJhbGciOiJub25lIn0.eyJleHAiOjF9.e30\",\"mediaUserToken\":\"mut-token\",\"storefront\":\"us\"}'\n",
-        );
-        let creds = run_helper(&ok, Some(&data)).unwrap();
-        assert_eq!(creds.media_user_token, "mut-token");
-
-        let cancel = write_helper(
-            &dir,
-            "cancel",
-            "#!/bin/sh\nprintf '%s\\n' '{\"developerToken\":\"eyJhbGciOiJub25lIn0.eyJleHAiOjF9.e30\",\"mediaUserToken\":\"mut-token\",\"storefront\":\"us\"}'\nexit 1\n",
-        );
-        assert_eq!(
-            run_helper(&cancel, Some(&data)).unwrap_err(),
-            "Sign-in was cancelled."
-        );
-
-        let err = write_helper(
-            &dir,
-            "err",
-            "#!/bin/sh\necho 'lyra-signin: webview failed to start' >&2\necho '(process:1): Gtk-WARNING **: keyring unavailable' >&2\nexit 2\n",
-        );
-        assert_eq!(
-            run_helper(&err, Some(&data)).unwrap_err(),
-            "webview failed to start"
-        );
-        assert_eq!(
-            run_helper(&dir.join("missing"), Some(&data)).unwrap_err(),
-            "lyra-signin wasn't found next to lyra."
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[cfg(unix)]
-    fn write_helper(dir: &Path, name: &str, body: &str) -> PathBuf {
-        let path = dir.join(name);
-        std::fs::write(&path, body).unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        path
     }
 
     #[test]

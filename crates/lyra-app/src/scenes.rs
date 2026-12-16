@@ -162,6 +162,14 @@ pub static SCENES: &[Scene] = &[
         playing(s, 72_000.0);
         s.go(Page::Settings);
     }),
+    ("settings-signed-in", |s| {
+        s.boot();
+        playing(s, 72_000.0);
+        s.settings.account = crate::app::AccountUi::SignedIn {
+            storefront: "us".into(),
+        };
+        s.go(Page::Settings);
+    }),
     ("settings-code", |s| {
         s.boot();
         s.go(Page::Settings);

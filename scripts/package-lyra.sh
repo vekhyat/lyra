@@ -109,7 +109,7 @@ VERSION="$(read_workspace_version)"
 [ -d "$SRC_DIR" ] || die "source payload directory not found: $SRC_DIR (run 'make build' first)"
 SRC_DIR="$(cd "$SRC_DIR" && pwd)"
 
-for req in lyra lyra-signin libhybris-core.so NOTICE.libhybris; do
+for req in lyra libhybris-core.so NOTICE.libhybris; do
     [ -f "$SRC_DIR/$req" ] || die "missing required payload file: $SRC_DIR/$req"
 done
 
@@ -204,7 +204,7 @@ stage_android_stubs() {
 copy_runtime_payload() {
     local dest="$1"
     mkdir -p "$dest"
-    for item in lyra lyra-signin libhybris-core.so NOTICE.libhybris; do
+    for item in lyra libhybris-core.so NOTICE.libhybris; do
         cp -a "$SRC_DIR/$item" "$dest/"
     done
     if [ -d "$SRC_DIR/hybris-linker" ]; then
@@ -219,7 +219,7 @@ copy_runtime_payload() {
     if [ -f "$REPO/LICENSE" ]; then
         install -m 644 "$REPO/LICENSE" "$dest/LICENSE"
     fi
-    chmod +x "$dest/lyra" "$dest/lyra-signin"
+    chmod +x "$dest/lyra"
 }
 
 # ── 4. Build release tarball ─────────────────────────────────────────────────
@@ -326,16 +326,6 @@ LYRA_DIR="$HERE/usr/lib/lyra"
 
 export LD_LIBRARY_PATH="$LYRA_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export PATH="$LYRA_DIR${PATH:+:$PATH}"
-
-if [ -n "${LYRA_APPRUN_EXEC:-}" ]; then
-    case "$LYRA_APPRUN_EXEC" in
-        lyra-signin) exec "$LYRA_DIR/lyra-signin" "$@" ;;
-        *)
-            echo "AppRun: unsupported LYRA_APPRUN_EXEC=$LYRA_APPRUN_EXEC" >&2
-            exit 2
-            ;;
-    esac
-fi
 
 exec "$LYRA_DIR/lyra" "$@"
 EOF

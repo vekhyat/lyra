@@ -16,7 +16,6 @@ lyra-app (Rune GPU UI)
 
 lyra-mpris    (Linux MPRIS2 D-Bus media controls)
 lyra-scrobble (Optional Last.fm scrobbling with offline queue)
-lyra-signin   (Isolated WebKitGTK fallback web sign-in helper)
 ```
 
 ## Crates
@@ -29,7 +28,6 @@ lyra-signin   (Isolated WebKitGTK fallback web sign-in helper)
 | `lyra-fairplay` | FairPlay device setup, Apple ID sign-in, playback leases, account tokens, key contexts, and sample decryption driving Apple's Android libraries through libhybris. |
 | `lyra-apple` | `AppleMusic: Catalog` over Apple's amp-api (Home, Radio, Search, Library, Albums, Artists, Playlists, Favorites, synchronized TTML lyrics) using blocking `ureq`. |
 | `lyra-player` | `NativePlayback: Playback` coordinating streaming, gapless prefetch, adaptive quality switching, offline downloads, output selection, and FairPlay account control. |
-| `lyra-signin` | Isolated fallback web sign-in binary (`wry`/`tao`). Prints `{"developerToken","mediaUserToken","storefront"}` to stdout. Kept out-of-process so `lyra` carries no WebKitGTK dependency. |
 | `lyra-mpris` | Linux MPRIS2 D-Bus media controls (`org.mpris.MediaPlayer2.lyra`) over blocking `zbus`. No-op stub on non-Linux targets. |
 | `lyra-scrobble` | Optional Last.fm scrobbling over blocking `ureq` with an offline retry queue in `~/.local/state/lyra`. |
 | [`lyra-app`](lyra-app/README.md) | The `lyra` desktop binary and its Rune UI. Talks strictly to `lyra-core` traits; `--mock` runs on `lyra_core::mock`. |
@@ -60,9 +58,10 @@ playback:
 2. `Playback::drm_account` returns the Media-User-Token and numeric storefront. Lyra pairs
    it with the web developer token and calls `GET /v1/me/storefront` to verify API access
    and resolve the two-letter storefront code.
-3. If the FairPlay runtime is unavailable or amp-api rejects the token, **Settings** offers
-   fallback web sign-in through `lyra-signin`. Verified credentials are stored in the system
-   keyring (or `~/.config/lyra/credentials.json` with `0600` permissions).
+3. This is the only sign-in: every stream (AAC and lossless) needs the FairPlay session, so
+   Settings downloads the FairPlay libraries first when they are missing. Verified
+   credentials are stored in the system keyring (or `~/.config/lyra/credentials.json` with
+   `0600` permissions).
 4. Signing out clears both the library credentials and the FairPlay session files.
 
 ## Cross-Crate Contracts
@@ -89,8 +88,4 @@ impl NativePlayback {
 }
 impl lyra_core::Playback for NativePlayback { /* ... */ }
 
-// lyra-signin (sibling binary next to `lyra`)
-//   lyra-signin [--data-dir <dir>]
-//   stdout on exit 0: {"developerToken":"...","mediaUserToken":"...","storefront":"us"}
-//   exit 1 = window closed by user, exit 2 = error on stderr.
 ```

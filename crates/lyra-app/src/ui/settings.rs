@@ -1,4 +1,4 @@
-//! Settings page: appearance, desktop integration, audio quality, account, and lossless.
+//! Settings page: Apple Music account, audio quality, playback, appearance, and desktop integration.
 
 use lyra_core::QualityPref;
 use rune::{Color, El, col, el, row, secret_input, text, text_input};
@@ -7,7 +7,7 @@ use super::pages::page_header;
 use crate::app::{AccountUi, Appearance, DrmUi, Load, Lyra};
 use crate::icons;
 use crate::theme::{self, Theme};
-use crate::ui::kit::{self, accent_btn, ic, rise, secondary_btn};
+use crate::ui::kit::{self, accent_btn, rise, secondary_btn};
 
 // ── Settings ─────────────────────────────────────────────────────────────────
 
@@ -18,12 +18,11 @@ pub(super) fn page(s: &Lyra, w: f32, t: Theme) -> El {
         .max_w(740.0)
         .gap(16.0)
         .child(page_header("Settings", None, t))
-        .child(rise(appearance_card(s, t), 0))
-        .child(rise(desktop_card(s, t), 1))
-        .child(rise(account_card(s, w, t), 2))
-        .child(rise(super::sound::playback_card(s, t), 3))
-        .child(rise(quality_card(s, t), 4))
-        .child(rise(lossless_card(s, w, t), 5))
+        .child(rise(account_card(s, w, t), 0))
+        .child(rise(quality_card(s, t), 1))
+        .child(rise(super::sound::playback_card(s, t), 2))
+        .child(rise(appearance_card(s, t), 3))
+        .child(rise(desktop_card(s, t), 4))
 }
 
 pub(super) fn card_head(title: &str, body: &str, t: Theme) -> El {
@@ -306,16 +305,16 @@ fn status_dot(c: Color) -> El {
     el().size(8.0, 8.0).radius(4.0).fill(c)
 }
 
+/// The one Apple ID sign-in. It opens the FairPlay session every stream needs (AAC and
+/// lossless alike), and its token is also the library session. The FairPlay libraries
+/// download first when they are missing, since nothing can play or sign in without them.
 fn account_card(s: &Lyra, w: f32, t: Theme) -> El {
-    let native = s.native_sign_in_available();
     let mut c = kit::surface_card("account", t).child(card_head(
         "Apple Music account",
         if s.be.mock {
             "Offline demo. Open Lyra without --mock to use your Apple Music account."
-        } else if native {
-            "Sign in once with your Apple ID for your library, recommendations and lossless audio. Your password goes only to Apple and is never saved."
         } else {
-            "Sign in through Apple's web player to access your library and the full catalog."
+            "Sign in with your Apple ID to play music, load your library and stream lossless. Your password goes only to Apple and is never saved."
         },
         t,
     ));
@@ -340,121 +339,123 @@ fn account_card(s: &Lyra, w: f32, t: Theme) -> El {
         }
         r
     };
-    let web_btn = |key: &str, label: &str, primary: bool| {
-        let b = if primary {
-            accent_btn(key, Some(&icons::LOCK), label, t)
-        } else {
-            secondary_btn(key, None, label, t)
-        };
-        b.on_press(|s: &mut Lyra| s.sign_in_web())
+    let sign_out =
+        || secondary_btn("acct-out", None, "Sign out", t).on_press(|s: &mut Lyra| s.sign_out());
+    let signed_in = match &s.settings.account {
+        AccountUi::SignedIn { storefront } => Some(storefront.to_uppercase()),
+        _ => None,
     };
-    match &s.settings.account {
-        AccountUi::SignedIn { storefront } => {
-            let msg = if s.be.mock {
-                "Demo session active".to_string()
-            } else if s.lossless_active() {
-                format!(
-                    "Signed in · storefront {} · lossless on",
-                    storefront.to_uppercase()
-                )
-            } else if s.drm_restoring() {
-                format!(
-                    "Signed in · storefront {} · starting lossless…",
-                    storefront.to_uppercase()
-                )
-            } else {
-                format!("Signed in · storefront {}", storefront.to_uppercase())
-            };
-            let out = secondary_btn("acct-out", None, "Sign out", t)
-                .on_press(|s: &mut Lyra| s.sign_out());
-            c.child(status(t.green, msg, Some(out)))
-        }
-        AccountUi::SigningIn => c.child(status(
-            t.amber,
-            "Waiting for the Apple Music web sign-in window…".into(),
-            None,
-        )),
-        AccountUi::Linking => c.child(status(
-            t.amber,
-            "Signed in. Loading your library…".into(),
-            None,
-        )),
-        _ if s.on_code_step() => c.child(sign_in_form(s, "Sign in", None, w, t)),
-        // Stored credentials or a saved Apple ID session are still being read. Not
-        // signed out yet, so no sign-in form.
-        AccountUi::SignedOut if !s.be.mock && (!s.settings.restored || s.drm_restoring()) => c
-            .child(status(
-                t.amber,
-                "Restoring your Apple Music account…".into(),
-                None,
-            )),
-        AccountUi::LinkFailed { message, rejected } => {
-            let mut actions = row().gap(10.0).w_full().child(el().grow(1.0));
-            if !rejected {
-                actions = actions.child(
-                    secondary_btn("acct-retry", None, "Try again", t)
-                        .on_press(|s: &mut Lyra| s.link_drm_account()),
-                );
-            }
-            c.child(status(t.amber, message.clone(), None))
-                .child(actions.child(web_btn(
-                    "acct-web",
-                    "Sign in with Apple Music on the web",
-                    *rejected,
-                )))
-        }
-        other => {
-            if let Some(notice) = &s.settings.session_notice {
-                c = c.child(status(t.amber, notice.clone(), None));
-            }
-            if let AccountUi::Failed(e) = other {
-                c = c.child(status(t.red, e.clone(), None));
-            }
-            if native {
-                let web = link_btn("acct-web", "Sign in with Apple Music on the web instead", t)
-                    .on_press(|s: &mut Lyra| s.sign_in_web());
-                return c.child(sign_in_form(s, "Sign in", Some(web), w, t));
-            }
-            let note = if s.settings.runtime_missing {
-                "Lossless needs the FairPlay libraries first (see Lossless audio below). Until then, sign in on the web for your library."
-            } else {
-                match &s.settings.lossless {
-                    Load::Idle | Load::Loading => "Checking lossless support…",
-                    _ => {
-                        "Lossless isn't available with this engine, so Apple ID sign-in isn't either. Sign in on the web for your library."
-                    }
-                }
-            };
-            c.child(status(t.text3, note.into(), None)).child(
-                row().w_full().child(el().grow(1.0)).child(web_btn(
-                    "acct-in",
-                    "Sign in to Apple Music",
-                    true,
-                )),
-            )
-        }
+
+    if !s.be.mock && s.settings.runtime_missing {
+        return c.child(setup_block(s, t));
     }
+    if s.on_code_step() {
+        return c.child(sign_in_form(s, "Sign in", w, t));
+    }
+    if let Some(sf) = &signed_in {
+        let (dot, msg) = if s.be.mock {
+            (t.green, "Demo session active".to_string())
+        } else if s.lossless_active() || s.settings.drm == DrmUi::Done {
+            (t.green, format!("Signed in · storefront {sf}"))
+        } else if s.drm_restoring() || matches!(s.settings.lossless, Load::Idle | Load::Loading) {
+            (
+                t.amber,
+                format!("Signed in · storefront {sf} · connecting to Apple…"),
+            )
+        } else if !s.native_sign_in_available() {
+            (
+                t.text3,
+                format!("Signed in · storefront {sf} · playback isn't available here"),
+            )
+        } else {
+            // A library session without FairPlay (an older web sign-in, or a FairPlay session
+            // Apple ended) cannot play. Ask for the Apple ID again; sign-out stays at hand.
+            return c
+                .child(status(
+                    t.amber,
+                    format!("Signed in · storefront {sf} · sign in with your Apple ID again to play music"),
+                    Some(sign_out()),
+                ))
+                .child(sign_in_form(s, "Sign in", w, t));
+        };
+        return c.child(status(dot, msg, Some(sign_out())));
+    }
+    match &s.settings.account {
+        AccountUi::Linking => {
+            return c.child(status(
+                t.amber,
+                "Signed in. Loading your library…".into(),
+                None,
+            ));
+        }
+        AccountUi::LinkFailed { message } => {
+            let retry = secondary_btn("acct-retry", None, "Try again", t)
+                .on_press(|s: &mut Lyra| s.link_drm_account());
+            return c.child(status(t.amber, message.clone(), None)).child(
+                row()
+                    .gap(10.0)
+                    .w_full()
+                    .child(el().grow(1.0))
+                    .child(sign_out())
+                    .child(retry),
+            );
+        }
+        _ => {}
+    }
+    // Stored credentials or a saved Apple ID session are still being read. Not signed out
+    // yet, so no sign-in form.
+    if !s.be.mock && (!s.settings.restored || s.drm_restoring()) {
+        return c.child(status(
+            t.amber,
+            "Restoring your Apple Music account…".into(),
+            None,
+        ));
+    }
+    if !s.native_sign_in_available() {
+        let (dot, msg) = match &s.settings.lossless {
+            Load::Ready(l) => (t.text3, format!("Sign-in isn't available · {}", l.detail)),
+            Load::Failed(e) => (t.red, e.clone()),
+            _ => (t.text3, "Checking Apple Music…".to_string()),
+        };
+        return c.child(status(dot, msg, None));
+    }
+    if let Some(notice) = &s.settings.session_notice {
+        c = c.child(status(t.amber, notice.clone(), None));
+    }
+    c.child(sign_in_form(s, "Sign in", w, t))
+}
+
+/// The FairPlay libraries download, shown in the account card until they are installed.
+fn setup_block(s: &Lyra, t: Theme) -> El {
+    let mut block = col().key("runtime-setup").gap(12.0).w_full().child(
+        text("Lyra needs Apple’s FairPlay libraries before you can sign in. They download once, about 65 MB, and each file is verified.")
+            .font(theme::BODY)
+            .color(t.text2)
+            .w_full()
+            .wrap(),
+    );
+    if let DrmUi::Failed(msg) = &s.settings.drm {
+        block = block.child(error_line(msg, t));
+    }
+    let action = if s.settings.installing {
+        let percent = s
+            .settings
+            .install
+            .as_deref()
+            .and_then(|p| p.fraction())
+            .map_or(0.0, |f| f * 100.0);
+        text(format!("Downloading and verifying… {percent:.0}%"))
+            .font(theme::BODY)
+            .color(t.text2)
+    } else {
+        accent_btn("runtime-install", None, "Download libraries", t)
+            .on_press(|s: &mut Lyra| s.install_runtime())
+    };
+    block.child(row().w_full().child(el().grow(1.0)).child(action))
 }
 
 fn error_line(msg: &str, t: Theme) -> El {
     text(msg).font(theme::SMALL).color(t.red).w_full().wrap()
-}
-
-/// A quiet text-only button for an alternative path.
-fn link_btn(key: &str, label: &str, t: Theme) -> El {
-    row()
-        .key(key)
-        .h(28.0)
-        .px(6.0)
-        .center_y()
-        .radius(6.0)
-        .role("button")
-        .label(label)
-        .focusable(true)
-        .hover(t.hover)
-        .press(t.press)
-        .motion(theme::SNAP)
-        .child(text(label).font(theme::SMALL_STRONG).color(t.accent))
 }
 
 /// The verification-code step. Errors stay here; Cancel and "Send a new code" are the ways out.
@@ -548,8 +549,7 @@ fn sign_in_code(s: &Lyra, w: f32, t: Theme) -> El {
 }
 
 /// The native Apple ID sign-in: Apple ID + password, then the 2FA code when Apple asks.
-/// `alt` (an alternative sign-in) sits beside the button.
-fn sign_in_form(s: &Lyra, cta: &str, alt: Option<El>, w: f32, t: Theme) -> El {
+fn sign_in_form(s: &Lyra, cta: &str, w: f32, t: Theme) -> El {
     // Narrow windows stack the fields instead of crushing them side by side.
     let pair = |narrow: bool| if narrow { col() } else { row() };
     let state = &s.settings.drm;
@@ -589,9 +589,6 @@ fn sign_in_form(s: &Lyra, cta: &str, alt: Option<El>, w: f32, t: Theme) -> El {
         DrmUi::Failed(e) => foot.child(error_line(e, t).grow(1.0).shrink()),
         _ => foot.child(el().grow(1.0)),
     };
-    if let Some(alt) = alt {
-        foot = foot.child(alt);
-    }
     let btn = accent_btn(
         "drm-in",
         Some(&icons::LOCK),
@@ -627,123 +624,6 @@ fn field(key: &str, label: &str, input: El, t: Theme) -> El {
                 .border(t.hair, t.sep)
                 .child(input.label(label).grow(1.0).shrink()),
         )
-}
-
-fn lossless_card(s: &Lyra, w: f32, t: Theme) -> El {
-    if s.be.mock {
-        return kit::surface_card("lossless", t).child(card_head(
-            "Lossless audio",
-            "Demo playback simulates audio quality. Open Lyra without --mock to set up lossless playback.",
-            t,
-        ));
-    }
-    if s.settings.runtime_missing {
-        let mut card = kit::surface_card("lossless", t).child(card_head(
-            "Set up lossless audio",
-            "Lyra is using AAC. Download and verify the optional FairPlay libraries (about 65 MB) before signing in for lossless playback.",
-            t,
-        ));
-        if let DrmUi::Failed(msg) = &s.settings.drm {
-            card = card.child(
-                text(msg.as_str())
-                    .font(theme::SMALL)
-                    .color(t.red)
-                    .w_full()
-                    .wrap(),
-            );
-        }
-        return card.child(if s.settings.installing {
-            let percent = s
-                .settings
-                .install
-                .as_deref()
-                .and_then(|p| p.fraction())
-                .map_or(0.0, |f| f * 100.0);
-            text(format!("Downloading and verifying… {percent:.0}%"))
-                .font(theme::BODY)
-                .color(t.text2)
-        } else {
-            accent_btn("runtime-install", None, "Download libraries", t)
-                .on_press(|s: &mut Lyra| s.install_runtime())
-        });
-    }
-    let mut c = kit::surface_card("lossless", t).child(card_head(
-        "Lossless audio",
-        "Lossless playback requires a FairPlay key session with your Apple ID. Credentials are sent only to Apple.",
-        t,
-    ));
-    let (dot, msg) = match &s.settings.lossless {
-        Load::Ready(l) if l.active => (t.green, format!("Active · {}", l.detail)),
-        Load::Ready(_) if s.drm_restoring() => {
-            (t.amber, "Restoring your Apple ID session…".to_string())
-        }
-        Load::Ready(l) if l.available => {
-            (t.amber, "Sign in to enable lossless playback".to_string())
-        }
-        Load::Ready(l) => (t.text3, format!("Unavailable · {}", l.detail)),
-        Load::Failed(e) => (t.red, e.clone()),
-        _ => (t.text3, "Checking lossless status…".to_string()),
-    };
-    c = c.child(
-        row()
-            .w_full()
-            .gap(10.0)
-            .center_y()
-            .px(12.0)
-            .h(36.0)
-            .radius(7.0)
-            .fill(t.surface_alt)
-            .border(t.hair, t.sep)
-            .role("status")
-            .child(status_dot(dot))
-            .child(
-                text(msg)
-                    .font(theme::SMALL)
-                    .color(t.text2)
-                    .grow(1.0)
-                    .shrink()
-                    .truncate(),
-            ),
-    );
-    if !s.be.mock && !s.lossless_available() {
-        return c;
-    }
-    if s.drm_restoring() {
-        return c;
-    }
-    if s.lossless_active() || s.settings.drm == DrmUi::Done {
-        return c.child(
-            row()
-                .gap(10.0)
-                .center_y()
-                .child(ic(&icons::CHECK, 16.0, t.green))
-                .child(
-                    text("Lossless enabled · sign out from your Apple Music account above")
-                        .font(theme::BODY_STRONG)
-                        .color(t.text)
-                        .grow(1.0)
-                        .shrink()
-                        .wrap(),
-                ),
-        );
-    }
-    if matches!(s.settings.account, AccountUi::SignedIn { .. }) {
-        // Library signed in on the web: the Apple ID sign-in still turns on lossless.
-        return c.child(sign_in_form(s, "Turn on lossless", None, w, t));
-    }
-    if let DrmUi::Failed(e) = &s.settings.drm
-        && matches!(s.settings.account, AccountUi::SignedOut)
-        && !s.native_sign_in_available()
-    {
-        c = c.child(error_line(e, t));
-    }
-    c.child(
-        text("Signing in to your Apple Music account above also turns on lossless.")
-            .font(theme::SMALL)
-            .color(t.text3)
-            .w_full()
-            .wrap(),
-    )
 }
 
 pub fn switch(key: &str, label: &str, on: bool, t: Theme) -> El {

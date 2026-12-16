@@ -498,7 +498,7 @@ impl NativePlayback {
                 return Err(if renditions.track.is_downloaded() {
                     stream_err(lyra_stream::Error::DownloadKey)
                 } else {
-                    e
+                    playback_open_error(e)
                 });
             }
         };
@@ -826,6 +826,17 @@ fn audio_err(e: lyra_audio::Error) -> Error {
     Error::Engine(e.to_string())
 }
 
+/// Playback needs FairPlay keys even for AAC, so a library session alone cannot start a
+/// stream. Say what to do instead of the generic "not signed in" error.
+fn playback_open_error(e: Error) -> Error {
+    match e {
+        Error::Unauthorized => {
+            Error::Other("Sign in with your Apple ID in Settings to play music.".into())
+        }
+        e => e,
+    }
+}
+
 /// Same slider law as the app's other platforms: linear 0–100 in, PipeWire's cubic curve applied by lyra-audio.
 fn volume_of(volume: u8) -> f32 {
     f32::from(volume.min(100)) / 100.0
@@ -921,7 +932,11 @@ impl NativePlayback {
             || self.track_gen.load(Ordering::Acquire) != stamp.track,
             move |abandoned| match resolve(&id, want, abandoned) {
                 Ok(t) => Ok((want, t)),
-                Err(e) if want != Want::Aac && !abandoned.load(Ordering::Acquire) => {
+                Err(e)
+                    if want != Want::Aac
+                        && !matches!(e, Error::Unauthorized)
+                        && !abandoned.load(Ordering::Acquire) =>
+                {
                     log::info!("lossless unavailable for {id} ({e}); playing AAC");
                     resolve(&id, Want::Aac, abandoned).map(|t| (Want::Aac, t))
                 }
@@ -1257,6 +1272,79 @@ mod tests {
             Err(Error::Engine("catalog failed".into()))
         });
         assert!(result.is_err());
+        assert_eq!(playback.status().unwrap().state, PlayerState::Idle);
+    }
+
+    #[test]
+    fn unauthorized_lossless_does_not_retry_as_aac() {
+        let playback = NativePlayback::with_account(None);
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = calls.clone();
+        let result = playback.play_resolving(
+            &song(),
+            QualityPref::HiResLossless,
+            130_000,
+            move |_, want, _| {
+                seen.fetch_add(1, Ordering::SeqCst);
+                assert_eq!(want, Want::Alac { hi_res: true });
+                Err(Error::Unauthorized)
+            },
+        );
+        assert!(matches!(result, Err(Error::Unauthorized)));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn unavailable_lossless_still_retries_as_aac() {
+        let playback = NativePlayback::with_account(None);
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = calls.clone();
+        let result = playback.play_resolving(
+            &song(),
+            QualityPref::HiResLossless,
+            130_000,
+            move |_, want, _| {
+                seen.fetch_add(1, Ordering::SeqCst);
+                match want {
+                    Want::Aac => Ok(resolved_track()),
+                    _ => Err(Error::Engine("no lossless version".into())),
+                }
+            },
+        );
+        assert!(result.is_ok());
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn signed_out_account_points_to_apple_id_sign_in() {
+        let dir = std::env::temp_dir().join(format!(
+            "lyra-player-test-{}-{:?}",
+            std::process::id(),
+            thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let account = Account::new(Paths {
+            library: dir.join("libhybris-core.so"),
+            linker_dir: dir.clone(),
+            lib64_dir: dir.clone(),
+            base_dir: dir.clone(),
+        });
+        let playback = NativePlayback::with_account(Some(account));
+        let result =
+            playback.play_resolving(
+                &song(),
+                QualityPref::High,
+                0,
+                |_, _, _| Ok(resolved_track()),
+            );
+        let _ = std::fs::remove_dir_all(&dir);
+        match result {
+            Err(Error::Other(msg)) => {
+                assert!(msg.contains("Apple ID in Settings"), "{msg}");
+            }
+            other => panic!("expected a sign-in hint, got {other:?}"),
+        }
         assert_eq!(playback.status().unwrap().state, PlayerState::Idle);
     }
 
