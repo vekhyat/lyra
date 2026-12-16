@@ -111,6 +111,8 @@ impl Lyra {
     }
 
     pub(crate) fn open_station(&mut self, station: Station) {
+        self.pending_play = None;
+        self.note_search_in_use();
         self.reset_recommendations();
         self.station_notice = None;
         self.want_art(station.artwork.as_ref(), crate::art::LARGE);

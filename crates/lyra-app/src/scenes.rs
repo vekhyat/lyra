@@ -37,6 +37,7 @@ pub static SCENES: &[Scene] = &[
     }),
     ("search", |s| {
         s.boot();
+        s.recent_searches = vec!["Daft Punk".into(), "Neon".into(), "Lo-fi beats".into()];
         s.go(Page::Search);
     }),
     ("search-results", |s| {

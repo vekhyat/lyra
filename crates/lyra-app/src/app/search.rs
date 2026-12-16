@@ -3,7 +3,7 @@
 use lyra_core::{Item, SearchResults, SearchSuggestions};
 use rune::TextEdit;
 
-use super::{Load, Lyra};
+use super::{Load, Lyra, Page};
 
 const RECENT_SEARCH_LIMIT: usize = 8;
 
@@ -90,6 +90,27 @@ impl Lyra {
         self.save_soon();
     }
 
+    pub fn remove_recent_search(&mut self, query: &str) {
+        let before = self.recent_searches.len();
+        self.recent_searches.retain(|saved| saved != query);
+        if self.recent_searches.len() != before {
+            self.save_soon();
+        }
+    }
+
+    /// Remembers the query on the Search page once the user acts on its results: opens or
+    /// plays one, or leaves the page with them on screen. Half-typed queries whose results
+    /// never arrived are not kept.
+    pub(super) fn note_search_in_use(&mut self) {
+        if self.page != Page::Search {
+            return;
+        }
+        let q = self.query.text.trim().to_string();
+        if !q.is_empty() && self.results_for == q {
+            self.note_search(&q);
+        }
+    }
+
     /// Remembers a submitted query. Live typing does not call this.
     fn note_search(&mut self, query: &str) {
         let before = self.recent_searches.clone();
@@ -117,6 +138,8 @@ impl Lyra {
 
     /// Open or play a top-result row from the suggestion dropdown.
     pub fn open_suggestion(&mut self, item: &Item) {
+        let q = self.query.text.trim().to_string();
+        self.note_search(&q);
         self.suggestions = SearchSuggestions::default();
         self.search_focused = false;
         let matched = format!("art:suggest:{}", item.id());
@@ -227,6 +250,29 @@ mod tests {
         assert!(bare.output_device.is_none());
         assert!(!bare.equalizer.enabled);
         assert_eq!(bare.equalizer.preset, EqualizerPreset::Flat);
+    }
+
+    #[test]
+    fn opening_a_result_remembers_the_query_but_half_typed_text_is_not_kept() {
+        let mut app = player();
+        app.go(Page::Search);
+        app.query = TextEdit::new("dua");
+        app.results_for = "du".into();
+        app.go(Page::Home);
+        assert!(
+            app.recent_searches.is_empty(),
+            "results for the query never showed"
+        );
+
+        app.go(Page::Search);
+        app.query = TextEdit::new("dua lipa");
+        app.on_query_changed();
+        assert_eq!(app.results_for, "dua lipa");
+        app.go(Page::Album("album-0".into()));
+        assert_eq!(app.recent_searches, ["dua lipa"]);
+
+        app.remove_recent_search("dua lipa");
+        assert!(app.recent_searches.is_empty());
     }
 
     #[test]

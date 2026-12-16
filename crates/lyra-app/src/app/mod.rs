@@ -134,6 +134,21 @@ impl<T> Load<T> {
 
 // ── State ────────────────────────────────────────────────────────────────────
 
+/// A play request waiting for its album or playlist to load.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PendingPlay {
+    Album {
+        id: String,
+        start: usize,
+        shuffle: bool,
+    },
+    Playlist {
+        id: String,
+        start: usize,
+        shuffle: bool,
+    },
+}
+
 /// A short notice, shown until `until` (a [`Lyra::clock`] time).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Toast {
@@ -217,6 +232,8 @@ pub struct Lyra {
     pub recommendations: autoplay::Recommendations,
     /// Why a station did not start, shown on Radio and the playbar.
     pub station_notice: Option<String>,
+    /// An album or playlist the user asked to play before its tracks had loaded.
+    pub pending_play: Option<PendingPlay>,
 
     pub query: TextEdit,
     pub recent_searches: Vec<String>,
@@ -391,6 +408,7 @@ impl Lyra {
             autoplay: saved.autoplay,
             recommendations: Default::default(),
             station_notice: None,
+            pending_play: None,
             query: TextEdit::new(""),
             recent_searches: saved.recent_searches.clone(),
             suggestions: SearchSuggestions::default(),
@@ -578,6 +596,7 @@ impl Lyra {
         if page == self.page {
             return;
         }
+        self.note_search_in_use();
         self.reveal_current = false;
         self.expanded_shelf = None;
         self.sort_menu = None;
