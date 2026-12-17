@@ -70,6 +70,7 @@ pub(crate) fn page(s: &Lyra, id: &str, lead: f32, pad: f32, w: f32, t: Theme) ->
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
+        .chain_scroll_offset(super::caption::follow_scroll(s))
         .child(
             col()
                 .key("scroll-body")

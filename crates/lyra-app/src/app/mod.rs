@@ -41,8 +41,9 @@ mod station;
 mod updates;
 
 pub use account::{AccountUi, DrmUi, SettingsState};
+pub use desktop::FrameLaunch;
 pub use playlists::{PlaylistDrag, PlaylistMenu, apply_track_order, is_favorite_songs};
-pub use prefs::{Appearance, Saved, load_saved};
+pub use prefs::{Appearance, Saved, WindowFrame, load_saved};
 pub use sound::TrackInfoSheet;
 pub use updates::UpdateUi;
 
@@ -338,6 +339,18 @@ pub struct Lyra {
     pub update: updates::UpdateState,
     /// Check GitHub for a newer Lyra at launch and twice a day.
     pub auto_update_check: bool,
+    /// Settings choice: who draws the window frame (next launch).
+    pub window_frame: WindowFrame,
+    /// How the window asked for its frame when it opened (the frame can't change while open).
+    pub frame_launch: FrameLaunch,
+    /// Headless scenes only: draw as if Rune had drawn its own frame with this much room for its
+    /// caption buttons at the trailing edge (`ui::view`).
+    pub frame_preview: Option<f32>,
+    /// The Breeze window button under the pointer.
+    pub caption_hover: Option<crate::ui::caption::CaptionButton>,
+    /// How far the page has scrolled content up under the top bar, 0 to 1 over its first
+    /// points: the window buttons' backdrop follows it (`ui::caption`).
+    pub scroll_shade: rune::Live<f32>,
 }
 
 impl Lyra {
@@ -478,6 +491,11 @@ impl Lyra {
             },
             notifications: saved.notifications,
             auto_update_check: saved.check_updates,
+            window_frame: saved.window_frame,
+            frame_launch: FrameLaunch::detect(saved.window_frame),
+            frame_preview: None,
+            caption_hover: None,
+            scroll_shade: rune::Live::new(0.0),
             saved,
             placement_dirty: false,
             window_handle: None,

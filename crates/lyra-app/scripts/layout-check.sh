@@ -50,6 +50,9 @@ ALL_SCENES = [
     "lyrics-drawer",
     "sidebar-collapsed",
     "sidebar-overlay",
+    "caption-kde",
+    "caption-kde-queue",
+    "caption-gnome-lyrics",
 ]
 
 SIZES = (
@@ -378,6 +381,23 @@ def check_one(job):
                 issues.append(
                     f"crushed-middle: only {gap:.1f}px between sidebar ({sidebar['rect'][2]:.0f}) "
                     f"and inspector ({inspector['rect'][2]:.0f}) at w={w}"
+                )
+
+    # 8. Lyra's own window buttons (KDE) clear of the top bar's and the inspector's controls
+    caption = by_path.get("root/breeze-caption")
+    if caption and not is_hidden(caption):
+        for e in elems:
+            p = e.get("path", "")
+            if is_hidden(e) or p.startswith("root/breeze-caption"):
+                continue
+            if not (p.startswith("root/inspector") or p.startswith("root/top-controls")):
+                continue
+            if not (e.get("text") or e.get("role") == "button"):
+                continue
+            if intersects(caption["rect"], e["rect"]):
+                issues.append(
+                    f"caption-overlap: {p} ({e.get('text')!r}) {[round(x, 1) for x in e['rect']]} "
+                    f"vs window buttons {[round(x, 1) for x in caption['rect']]}"
                 )
 
     return job, issues

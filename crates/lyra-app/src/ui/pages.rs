@@ -39,7 +39,16 @@ fn column_box(avail_w: f32, pad: f32, panel_w: f32) -> (f32, f32) {
 /// Current page in the main column, crossfading gently on navigation.
 /// Pages fill the whole window and scroll under the floating glass; `lead` is the room the
 /// sidebar takes on the left. `panel_w` is the open inspector's width, or 0 when it is closed.
-pub fn page(s: &Lyra, avail_w: f32, lead: f32, sidebar_docked: bool, panel_w: f32, t: Theme) -> El {
+/// `own_frame`: Rune drew its own window frame (Settings offers the choice from it).
+pub fn page(
+    s: &Lyra,
+    avail_w: f32,
+    lead: f32,
+    sidebar_docked: bool,
+    panel_w: f32,
+    own_frame: bool,
+    t: Theme,
+) -> El {
     let pad = page_pad(avail_w);
     let (w, trail) = column_box(avail_w, pad, panel_w);
     let body = match &s.page {
@@ -52,9 +61,9 @@ pub fn page(s: &Lyra, avail_w: f32, lead: f32, sidebar_docked: bool, panel_w: f3
         Page::Album(id) => return keyed(s, album_page(s, id, lead, pad, trail, w, t)),
         Page::Playlist(id) => return keyed(s, playlist_page(s, id, lead, pad, trail, w, t)),
         Page::Artist(id) => return keyed(s, artist::page(s, id, lead, pad, w, t)),
-        Page::Settings => super::settings::page(s, w, t),
+        Page::Settings => super::settings::page(s, w, own_frame, t),
     };
-    keyed(s, scroller(body, lead, pad, trail))
+    keyed(s, scroller(s, body, lead, pad, trail))
 }
 
 fn keyed(s: &Lyra, e: El) -> El {
@@ -66,7 +75,7 @@ fn keyed(s: &Lyra, e: El) -> El {
         .child(e)
 }
 
-fn scroller(content: El, lead: f32, pad: f32, trail: f32) -> El {
+fn scroller(s: &Lyra, content: El, lead: f32, pad: f32, trail: f32) -> El {
     col()
         .key("scroll")
         .w_full()
@@ -75,6 +84,7 @@ fn scroller(content: El, lead: f32, pad: f32, trail: f32) -> El {
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
+        .chain_scroll_offset(super::caption::follow_scroll(s))
         .child(
             col()
                 .key("scroll-body")
@@ -1091,6 +1101,7 @@ fn track_scroller(
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
+        .chain_scroll_offset(super::caption::follow_scroll(s))
         .child(
             col()
                 .key("scroll-wrap")
@@ -1292,8 +1303,8 @@ fn album_page(s: &Lyra, id: &str, lead: f32, pad: f32, trail: f32, w: f32, t: Th
                 t,
             )
         }
-        Some(Load::Failed(e)) => scroller(failed("album-failed", e, t), lead, pad, trail),
-        _ => scroller(hero_loading(s, w, t), lead, pad, trail),
+        Some(Load::Failed(e)) => scroller(s, failed("album-failed", e, t), lead, pad, trail),
+        _ => scroller(s, hero_loading(s, w, t), lead, pad, trail),
     }
 }
 
@@ -1356,8 +1367,8 @@ fn playlist_page(s: &Lyra, id: &str, lead: f32, pad: f32, trail: f32, w: f32, t:
                 t,
             )
         }
-        Some(Load::Failed(e)) => scroller(failed("playlist-failed", e, t), lead, pad, trail),
-        _ => scroller(hero_loading(s, w, t), lead, pad, trail),
+        Some(Load::Failed(e)) => scroller(s, failed("playlist-failed", e, t), lead, pad, trail),
+        _ => scroller(s, hero_loading(s, w, t), lead, pad, trail),
     }
 }
 

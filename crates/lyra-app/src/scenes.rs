@@ -130,6 +130,26 @@ pub static SCENES: &[Scene] = &[
         s.go(Page::Album("album-0".into()));
         s.panel = Panel::Lyrics;
     }),
+    // Lyra's own frame on KDE Plasma: Breeze buttons over the top bar and over the full-height
+    // inspector's header.
+    ("caption-kde", |s| {
+        kde_frame(s);
+        playing(s, 72_000.0);
+        s.go(Page::Album("album-0".into()));
+    }),
+    ("caption-kde-queue", |s| {
+        kde_frame(s);
+        playing(s, 72_000.0);
+        s.panel = Panel::Queue;
+    }),
+    // GNOME's default layout, Rune's round close button alone. Rune draws it only in a real
+    // window, so the scene shows the room Lyra leaves for it.
+    ("caption-gnome-lyrics", |s| {
+        s.boot();
+        s.frame_preview = Some(GNOME_CLOSE);
+        playing(s, 13_000.0);
+        s.panel = Panel::Lyrics;
+    }),
     ("first-run", |s| {
         s.boot();
         s.settings.runtime_missing = true;
@@ -464,6 +484,16 @@ pub static SCENES: &[Scene] = &[
         s.results_for.clear();
     }),
 ];
+
+/// Room Rune's frame takes for GNOME's default `appmenu:close` layout: one 34-point round button
+/// 7 points from the edge.
+const GNOME_CLOSE: f32 = 41.0;
+
+fn kde_frame(s: &mut Lyra) {
+    s.boot();
+    s.frame_launch.kde = true;
+    s.frame_preview = Some(0.0);
+}
 
 /// The first album on Home (headless runs resolve it inline).
 fn first_album(s: &Lyra) -> Option<String> {
