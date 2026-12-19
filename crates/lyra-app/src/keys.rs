@@ -1,6 +1,6 @@
 //! Global keyboard shortcut dispatch.
 
-use rune::{Key, KeyEvent, Tx};
+use rune::{Key, KeyEvent, PointerButton, Tx};
 
 use crate::app::{Lyra, Page, Panel};
 
@@ -79,11 +79,21 @@ pub fn on_key(s: &mut Lyra, e: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
+pub fn on_button(s: &mut Lyra, button: PointerButton) -> bool {
+    match button {
+        PointerButton::Back if !s.back.is_empty() => s.go_back(),
+        PointerButton::Forward if !s.fwd.is_empty() => s.go_forward(),
+        _ => return false,
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
-    use rune::{Key, KeyEvent, Mods};
+    use rune::{Key, KeyEvent, Mods, PointerButton};
 
-    use super::is_miniplayer_shortcut;
+    use super::{is_miniplayer_shortcut, on_button};
+    use crate::{app::Saved, backend::Backend};
 
     #[test]
     fn miniplayer_shortcut_matches_ctrl_alt_m_and_opt_cmd_m() {
@@ -117,5 +127,25 @@ mod tests {
             },
         };
         assert!(!is_miniplayer_shortcut(&plain_cmd_m));
+    }
+
+    #[test]
+    fn back_and_forward_buttons_follow_navigation_history() {
+        let mut app = crate::app::Lyra::new(Backend::mock(), Saved::default());
+        app.go(crate::app::Page::Browse);
+        app.go(crate::app::Page::Radio);
+
+        assert!(on_button(&mut app, PointerButton::Back));
+        assert_eq!(app.page, crate::app::Page::Browse);
+        assert!(on_button(&mut app, PointerButton::Forward));
+        assert_eq!(app.page, crate::app::Page::Radio);
+    }
+
+    #[test]
+    fn unavailable_back_and_forward_buttons_are_not_consumed() {
+        let mut app = crate::app::Lyra::new(Backend::mock(), Saved::default());
+
+        assert!(!on_button(&mut app, PointerButton::Back));
+        assert!(!on_button(&mut app, PointerButton::Forward));
     }
 }
