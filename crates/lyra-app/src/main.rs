@@ -84,6 +84,7 @@ fn main() {
         Titlebar::new(ui::TOP)
     };
     let mut app = App::new(spec)
+        .on_key_capture(keys::on_key_capture)
         .titlebar(titlebar)
         .color_scheme(saved.appearance.to_color_scheme())
         .on_placement(on_placement)

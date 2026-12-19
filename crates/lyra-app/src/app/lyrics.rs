@@ -106,6 +106,42 @@ impl Lyra {
         }
     }
 
+    pub fn toggle_fullscreen(&mut self) -> bool {
+        if self.fullscreen {
+            self.fullscreen = false;
+            true
+        } else if self.now.is_some() {
+            self.open_fullscreen();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn toggle_lyrics(&mut self, tx: &mut Tx) {
+        if self.mini.active {
+            self.toggle_mini_panel(Panel::Lyrics, tx);
+        } else if self.fullscreen {
+            let next = if self.fs_panel == Panel::Lyrics {
+                Panel::None
+            } else {
+                Panel::Lyrics
+            };
+            self.set_fs_panel(next);
+        } else {
+            self.sidebar_overlay = false;
+            self.panel = if self.panel == Panel::Lyrics {
+                Panel::None
+            } else {
+                Panel::Lyrics
+            };
+            if self.panel == Panel::Lyrics {
+                self.lyric_hand.clear();
+                self.lyric_scroll_pending = true;
+            }
+        }
+    }
+
     pub fn set_fs_panel(&mut self, panel: Panel) {
         self.fs_panel = panel;
         if panel == Panel::Lyrics {
