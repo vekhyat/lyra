@@ -63,9 +63,10 @@ impl Install {
 
     /// The release file this install updates from.
     fn asset(&self, version: &str) -> Option<String> {
+        let arch = std::env::consts::ARCH;
         match self {
-            Install::AppImage(_) => Some(format!("Lyra-{version}-x86_64.AppImage")),
-            Install::Prefix(_) => Some(format!("Lyra-{version}-x86_64.tar.gz")),
+            Install::AppImage(_) => Some(format!("Lyra-{version}-{arch}.AppImage")),
+            Install::Prefix(_) => Some(format!("Lyra-{version}-{arch}.tar.gz")),
             Install::Unmanaged => None,
         }
     }

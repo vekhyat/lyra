@@ -231,6 +231,9 @@ elif [ -f "$SCRIPT_DIR/../packaging/lyra.desktop" ]; then
     PAYLOAD_DIR="${SRC_OVERRIDE:-$REPO_DIR/dist/lyra}"
     FETCH_SCRIPT="$REPO_DIR/scripts/fetch-fairplay-libs.sh"
     FAIRPLAY_LOCK="$REPO_DIR/android/fairplay-libs.lock"
+    if [ "$(uname -m)" = "aarch64" ] && [ -f "$REPO_DIR/android/fairplay-libs-aarch64.lock" ]; then
+        FAIRPLAY_LOCK="$REPO_DIR/android/fairplay-libs-aarch64.lock"
+    fi
     LICENSE_FILE="$REPO_DIR/LICENSE"
 else
     die "could not locate packaging/lyra.desktop relative to $SCRIPT_DIR"

@@ -1135,6 +1135,7 @@ pub(crate) mod tests {
             unsafe {
                 super::auth_callback(c"2fa".as_ptr(), buf.as_mut_ptr(), sz, std::ptr::null_mut())
             };
+            #[allow(clippy::unnecessary_cast)]
             buf.iter().map(|&c| c as u8).collect::<Vec<u8>>()
         };
         assert_eq!(call(8), vec![0; 8]);

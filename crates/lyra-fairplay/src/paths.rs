@@ -71,6 +71,8 @@ impl Paths {
         lib_dirs.extend(roots.exe_dir.clone());
         lib_dirs.extend(roots.install_dir.clone());
         if let Some(cwd) = &roots.cwd {
+            #[cfg(target_arch = "aarch64")]
+            lib_dirs.push(cwd.join("android").join("aarch64"));
             lib_dirs.push(cwd.join("android"));
             lib_dirs.push(cwd.join("dist").join("lyra"));
         }

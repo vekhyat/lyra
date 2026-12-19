@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # package-lyra.sh — package a built dist/lyra/ tree into release artifacts:
-#   - dist/Lyra-<version>-x86_64.tar.gz   (contains lyra/ with install.sh)
-#   - dist/Lyra-<version>-x86_64.AppImage (portable AppImage with static type2 runtime)
+#   - dist/Lyra-<version>-<arch>.tar.gz   (contains lyra/ with install.sh)
+#   - dist/Lyra-<version>-<arch>.AppImage (portable AppImage with static type2 runtime)
 #
 # Usage:
 #   scripts/package-lyra.sh [--appimage] [--tar] [--src DIR] [--out DIR] [--cache-dir DIR]
@@ -12,6 +12,7 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
+ARCH="$(uname -m)"
 SRC_DIR="$REPO/dist/lyra"
 OUT_DIR="$REPO/dist"
 CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/lyra-packaging"
@@ -118,6 +119,9 @@ SVG_SRC="$REPO/packaging/lyra.svg"
 INSTALL_SRC="$REPO/scripts/install-lyra.sh"
 FETCH_SRC="$REPO/scripts/fetch-fairplay-libs.sh"
 LOCK_SRC="$REPO/android/fairplay-libs.lock"
+if [ "$ARCH" = "aarch64" ] && [ -f "$REPO/android/fairplay-libs-aarch64.lock" ]; then
+    LOCK_SRC="$REPO/android/fairplay-libs-aarch64.lock"
+fi
 
 for f in "$DESKTOP_SRC" "$SVG_SRC" "$INSTALL_SRC" "$LOCK_SRC"; do
     [ -f "$f" ] || die "missing required file: $f"
@@ -228,7 +232,7 @@ copy_runtime_payload() {
 # ── 4. Build release tarball ─────────────────────────────────────────────────
 TAR_OUT=""
 if [ "$BUILD_TAR" -eq 1 ]; then
-    TAR_OUT="$OUT_DIR/Lyra-${VERSION}-x86_64.tar.gz"
+    TAR_OUT="$OUT_DIR/Lyra-${VERSION}-${ARCH}.tar.gz"
     TAR_ROOT="$WORK/tar/lyra"
     echo "==> Building tarball → $TAR_OUT ..."
 
@@ -275,7 +279,7 @@ fetch_verified() {
 # ── 6. Build AppImage ────────────────────────────────────────────────────────
 APPIMAGE_OUT=""
 if [ "$BUILD_APPIMAGE" -eq 1 ]; then
-    APPIMAGE_OUT="$OUT_DIR/Lyra-${VERSION}-x86_64.AppImage"
+    APPIMAGE_OUT="$OUT_DIR/Lyra-${VERSION}-${ARCH}.AppImage"
     APPDIR="$WORK/Lyra.AppDir"
     echo "==> Building AppImage → $APPIMAGE_OUT ..."
 
@@ -286,15 +290,23 @@ if [ "$BUILD_APPIMAGE" -eq 1 ]; then
         APPIMAGETOOL_BIN="$APPIMAGETOOL"
     elif command -v appimagetool >/dev/null 2>&1; then
         APPIMAGETOOL_BIN="$(command -v appimagetool)"
-    else
+    elif [ "$ARCH" = "x86_64" ]; then
         APPIMAGETOOL_BIN="$CACHE_DIR/appimagetool-x86_64.AppImage"
         fetch_verified "$APPIMAGETOOL_URL" "$APPIMAGETOOL_SHA256" "$APPIMAGETOOL_BIN"
         chmod +x "$APPIMAGETOOL_BIN"
         APPIMAGETOOL_IS_APPIMAGE=1
+    else
+        die "AppImage packaging on $ARCH requires APPIMAGETOOL in PATH or env (or pass --tar)"
     fi
 
-    RUNTIME_FILE="$CACHE_DIR/runtime-x86_64"
-    fetch_verified "$RUNTIME_URL" "$RUNTIME_SHA256" "$RUNTIME_FILE"
+    if [ -n "${RUNTIME_FILE:-}" ]; then
+        [ -f "$RUNTIME_FILE" ] || die "RUNTIME_FILE=$RUNTIME_FILE does not exist"
+    elif [ "$ARCH" = "x86_64" ]; then
+        RUNTIME_FILE="$CACHE_DIR/runtime-x86_64"
+        fetch_verified "$RUNTIME_URL" "$RUNTIME_SHA256" "$RUNTIME_FILE"
+    else
+        die "AppImage packaging on $ARCH requires RUNTIME_FILE pointing to type2 runtime-$ARCH (or pass --tar)"
+    fi
 
     copy_runtime_payload "$APPDIR/usr/lib/lyra"
 
@@ -340,7 +352,7 @@ EOF
     if [ "$APPIMAGETOOL_IS_APPIMAGE" -eq 1 ]; then
         TOOL_ARGS=(--appimage-extract-and-run "${TOOL_ARGS[@]}")
     fi
-    ARCH=x86_64 "$APPIMAGETOOL_BIN" "${TOOL_ARGS[@]}" "$APPDIR" "$APPIMAGE_OUT"
+    ARCH="$ARCH" "$APPIMAGETOOL_BIN" "${TOOL_ARGS[@]}" "$APPDIR" "$APPIMAGE_OUT"
     chmod +x "$APPIMAGE_OUT"
 fi
 

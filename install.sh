@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# install.sh — one-line installer and uninstaller for Lyra on Linux x86_64.
+# install.sh — one-line installer and uninstaller for Lyra on Linux (x86_64 and aarch64).
 #
 # Install latest release into ~/.local (adds Lyra to your application menu):
 #   curl -fsSL https://raw.githubusercontent.com/vekhyat/lyra/main/install.sh | bash
@@ -106,7 +106,10 @@ fi
 OS="$(uname -s)"
 ARCH="$(uname -m)"
 [ "$OS" = "Linux" ] || die "Lyra only supports Linux (detected: $OS)."
-[ "$ARCH" = "x86_64" ] || die "Lyra prebuilt packages currently support x86_64 (detected: $ARCH)."
+case "$ARCH" in
+    x86_64|aarch64) ;;
+    *) die "Lyra prebuilt packages currently support x86_64 and aarch64 (detected: $ARCH)." ;;
+esac
 
 for cmd in curl tar sha256sum; do
     command -v "$cmd" >/dev/null 2>&1 || die "'$cmd' is required to install Lyra. Please install it and try again."
@@ -130,7 +133,7 @@ case "$VERSION" in
     *)  VER_NUM="$VERSION"; VERSION="v${VERSION}" ;;
 esac
 
-TARBALL="Lyra-${VER_NUM}-x86_64.tar.gz"
+TARBALL="Lyra-${VER_NUM}-${ARCH}.tar.gz"
 BASE_URL="https://github.com/${REPO}/releases/download/${VERSION}"
 
 WORK="$(mktemp -d)"

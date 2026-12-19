@@ -340,3 +340,34 @@ unsafe extern "C" fn hybris_free_string(s: *mut c_char) {
         drop(unsafe { CString::from_raw(s) });
     }
 }
+
+#[cfg(test)]
+mod live_load_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "loads real FairPlay libraries from LYRA_SMOKE_CORE / LYRA_SMOKE_LINKER / LYRA_SMOKE_LIB64"]
+    fn load_resolve_and_init_context() {
+        let core = std::env::var("LYRA_SMOKE_CORE").expect("LYRA_SMOKE_CORE");
+        let linker = std::env::var("LYRA_SMOKE_LINKER").expect("LYRA_SMOKE_LINKER");
+        let lib64 = std::env::var("LYRA_SMOKE_LIB64").expect("LYRA_SMOKE_LIB64");
+        let tmp = crate::tests::TempDir::new("arm64-smoke");
+
+        let android = Android::load(Path::new(&core), Path::new(&linker), Path::new(&lib64))
+            .expect("Android::load");
+        let apple: &'static Apple =
+            Box::leak(Box::new(Apple::resolve(&android).expect("Apple::resolve")));
+
+        let cfg = client::Config {
+            base_dir: &tmp.0,
+            device_info: "Music/4.9/Android/10/Samsung S9/7663313/en-US/en-US/dc28071e981c439e",
+        };
+        // No credentials and no saved session: start() exercises FootHillConfig, DeviceGUID,
+        // RequestContext, RequestContextConfig, PresentationInterface, and sret trampolines!
+        let err = match Client::start(apple, &cfg, None) {
+            Ok(_) => String::from("unexpected Ok without account"),
+            Err(e) => e,
+        };
+        eprintln!("Client::start result (expected no-account error after context init): {err}");
+    }
+}

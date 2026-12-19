@@ -26,21 +26,29 @@ verify_real_elf() {
         exit 1
     fi
 }
-verify_real_elf "$REPO/android/libhybris-core.so"
-verify_real_elf "$REPO/android/hybris-linker/q.so"
+ARCH="$(uname -m)"
+ANDROID_DIR="$REPO/android"
+LOCK_FILE="$REPO/android/fairplay-libs.lock"
+if [ "$ARCH" = "aarch64" ] && [ -f "$REPO/android/aarch64/libhybris-core.so" ]; then
+    ANDROID_DIR="$REPO/android/aarch64"
+    LOCK_FILE="$REPO/android/fairplay-libs-aarch64.lock"
+fi
+
+verify_real_elf "$ANDROID_DIR/libhybris-core.so"
+verify_real_elf "$ANDROID_DIR/hybris-linker/q.so"
 
 # ── 1. Stage libhybris & build the Android stubs ────────────────────────────
-echo "==> Staging libhybris and building the Android stubs..."
-install -m 755 "$REPO/android/libhybris-core.so" "$OUT/libhybris-core.so"
+echo "==> Staging libhybris ($ARCH) and building the Android stubs..."
+install -m 755 "$ANDROID_DIR/libhybris-core.so" "$OUT/libhybris-core.so"
 install -m 644 "$REPO/android/NOTICE" "$OUT/NOTICE.libhybris"
 mkdir -p "$OUT/hybris-linker"
-install -m 644 "$REPO/android/hybris-linker/q.so" "$OUT/hybris-linker/q.so"
+install -m 644 "$ANDROID_DIR/hybris-linker/q.so" "$OUT/hybris-linker/q.so"
 # Installed layouts have no compiler, so the stubs ship in android-stubs/ for
 # fetch-fairplay-libs.sh to copy next to Apple's libraries. The app's first-run setup
 # runs that helper from beside itself, with the pinned list beside it too.
 "$REPO/android/build-stubs.sh" "$OUT/android-stubs"
 install -m 755 "$REPO/scripts/fetch-fairplay-libs.sh" "$OUT/fetch-fairplay-libs.sh"
-install -m 644 "$REPO/android/fairplay-libs.lock" "$OUT/fairplay-libs.lock"
+install -m 644 "$LOCK_FILE" "$OUT/fairplay-libs.lock"
 
 # ── 2. Build the Rust binary (lyra) ──────────────────────────────────────────
 echo "==> Building the Rust release binary (lyra-app)..."

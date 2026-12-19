@@ -145,3 +145,432 @@ apple! {
 unsafe impl Send for Apple {}
 // SAFETY: as above; never written after resolve.
 unsafe impl Sync for Apple {}
+
+#[cfg(target_arch = "aarch64")]
+unsafe extern "C" {
+    fn lyra_sret_call5(
+        func: *const c_void,
+        sret: *mut c_void,
+        a0: usize,
+        a1: usize,
+        a2: usize,
+        a3: usize,
+        a4: usize,
+    );
+    fn lyra_sret_call9(func: *const c_void, sret: *mut c_void, args: *const usize);
+}
+
+#[allow(clippy::too_many_arguments)]
+impl Apple {
+    pub unsafe fn call_device_guid_instance(&self, out: *mut SharedPtr) {
+        // SAFETY: caller upholds symbol preconditions; trampoline puts `out` in x8 on aarch64.
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            lyra_sret_call5(
+                self.device_guid_instance as *const c_void,
+                out.cast(),
+                0,
+                0,
+                0,
+                0,
+                0,
+            );
+        }
+        // SAFETY: caller upholds symbol preconditions.
+        #[cfg(not(target_arch = "aarch64"))]
+        unsafe {
+            (self.device_guid_instance)(out);
+        }
+    }
+
+    pub unsafe fn call_device_guid_configure(
+        &self,
+        out: P,
+        this: P,
+        android_id: Str,
+        empty: Str,
+        api_level: *const c_uint,
+        flag: *const u8,
+    ) {
+        // SAFETY: caller upholds symbol preconditions; trampoline puts `out` in x8 on aarch64.
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            lyra_sret_call5(
+                self.device_guid_configure as *const c_void,
+                out,
+                this as usize,
+                android_id as usize,
+                empty as usize,
+                api_level as usize,
+                flag as usize,
+            );
+        }
+        // SAFETY: caller upholds symbol preconditions.
+        #[cfg(not(target_arch = "aarch64"))]
+        unsafe {
+            (self.device_guid_configure)(out, this, android_id, empty, api_level, flag);
+        }
+    }
+
+    pub unsafe fn call_device_guid(&self, out: *mut SharedPtr, this: P) {
+        // SAFETY: caller upholds symbol preconditions; trampoline puts `out` in x8 on aarch64.
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            lyra_sret_call5(
+                self.device_guid as *const c_void,
+                out.cast(),
+                this as usize,
+                0,
+                0,
+                0,
+                0,
+            );
+        }
+        // SAFETY: caller upholds symbol preconditions.
+        #[cfg(not(target_arch = "aarch64"))]
+        unsafe {
+            (self.device_guid)(out, this);
+        }
+    }
+
+    pub unsafe fn call_request_context_make_shared(&self, out: *mut SharedPtr, path: Str) {
+        // SAFETY: caller upholds symbol preconditions; trampoline puts `out` in x8 on aarch64.
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            lyra_sret_call5(
+                self.request_context_make_shared as *const c_void,
+                out.cast(),
+                path as usize,
+                0,
+                0,
+                0,
+                0,
+            );
+        }
+        // SAFETY: caller upholds symbol preconditions.
+        #[cfg(not(target_arch = "aarch64"))]
+        unsafe {
+            (self.request_context_make_shared)(out, path);
+        }
+    }
+
+    pub unsafe fn call_request_context_init(&self, out: P, this: P, config: Sp) {
+        // SAFETY: caller upholds symbol preconditions; trampoline puts `out` in x8 on aarch64.
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            lyra_sret_call5(
+                self.request_context_init as *const c_void,
+                out,
+                this as usize,
+                config as usize,
+                0,
+                0,
+                0,
+            );
+        }
+        // SAFETY: caller upholds symbol preconditions.
+        #[cfg(not(target_arch = "aarch64"))]
+        unsafe {
+            (self.request_context_init)(out, this, config);
+        }
+    }
+
+    pub unsafe fn call_request_context_storefront(
+        &self,
+        out: *mut StdString<'static>,
+        this: P,
+        bag: Sp,
+    ) {
+        // SAFETY: caller upholds symbol preconditions; trampoline puts `out` in x8 on aarch64.
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            lyra_sret_call5(
+                self.request_context_storefront as *const c_void,
+                out.cast(),
+                this as usize,
+                bag as usize,
+                0,
+                0,
+                0,
+            );
+        }
+        // SAFETY: caller upholds symbol preconditions.
+        #[cfg(not(target_arch = "aarch64"))]
+        unsafe {
+            (self.request_context_storefront)(out, this, bag);
+        }
+    }
+
+    pub unsafe fn call_request_context_fairplay(&self, out: *mut SharedPtr, this: P) {
+        // SAFETY: caller upholds symbol preconditions; trampoline puts `out` in x8 on aarch64.
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            lyra_sret_call5(
+                self.request_context_fairplay as *const c_void,
+                out.cast(),
+                this as usize,
+                0,
+                0,
+                0,
+                0,
+            );
+        }
+        // SAFETY: caller upholds symbol preconditions.
+        #[cfg(not(target_arch = "aarch64"))]
+        unsafe {
+            (self.request_context_fairplay)(out, this);
+        }
+    }
+
+    pub unsafe fn call_presentation_make_shared(&self, out: *mut SharedPtr) {
+        // SAFETY: caller upholds symbol preconditions; trampoline puts `out` in x8 on aarch64.
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            lyra_sret_call5(
+                self.presentation_make_shared as *const c_void,
+                out.cast(),
+                0,
+                0,
+                0,
+                0,
+                0,
+            );
+        }
+        // SAFETY: caller upholds symbol preconditions.
+        #[cfg(not(target_arch = "aarch64"))]
+        unsafe {
+            (self.presentation_make_shared)(out);
+        }
+    }
+
+    pub unsafe fn call_auth_flow_make_shared(&self, out: *mut SharedPtr, ctx: Sp) {
+        // SAFETY: caller upholds symbol preconditions; trampoline puts `out` in x8 on aarch64.
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            lyra_sret_call5(
+                self.auth_flow_make_shared as *const c_void,
+                out.cast(),
+                ctx as usize,
+                0,
+                0,
+                0,
+                0,
+            );
+        }
+        // SAFETY: caller upholds symbol preconditions.
+        #[cfg(not(target_arch = "aarch64"))]
+        unsafe {
+            (self.auth_flow_make_shared)(out, ctx);
+        }
+    }
+
+    pub unsafe fn call_lease_request_asset(
+        &self,
+        out: *mut SharedPtr,
+        this: P,
+        adam: *const c_ulong,
+        flavors: *const StdVector,
+        offline: *const u8,
+    ) {
+        // SAFETY: caller upholds symbol preconditions; trampoline puts `out` in x8 on aarch64.
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            lyra_sret_call5(
+                self.lease_request_asset as *const c_void,
+                out.cast(),
+                this as usize,
+                adam as usize,
+                flavors as usize,
+                offline as usize,
+                0,
+            );
+        }
+        // SAFETY: caller upholds symbol preconditions.
+        #[cfg(not(target_arch = "aarch64"))]
+        unsafe {
+            (self.lease_request_asset)(out, this, adam, flavors, offline);
+        }
+    }
+
+    pub unsafe fn call_playback_asset_url(&self, out: *mut StdString<'static>, this: P) {
+        // SAFETY: caller upholds symbol preconditions; trampoline puts `out` in x8 on aarch64.
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            lyra_sret_call5(
+                self.playback_asset_url as *const c_void,
+                out.cast(),
+                this as usize,
+                0,
+                0,
+                0,
+                0,
+            );
+        }
+        // SAFETY: caller upholds symbol preconditions.
+        #[cfg(not(target_arch = "aarch64"))]
+        unsafe {
+            (self.playback_asset_url)(out, this);
+        }
+    }
+
+    pub unsafe fn call_purchase_asset_url(&self, out: *mut StdString<'static>, this: P) {
+        // SAFETY: caller upholds symbol preconditions; trampoline puts `out` in x8 on aarch64.
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            lyra_sret_call5(
+                self.purchase_asset_url as *const c_void,
+                out.cast(),
+                this as usize,
+                0,
+                0,
+                0,
+                0,
+            );
+        }
+        // SAFETY: caller upholds symbol preconditions.
+        #[cfg(not(target_arch = "aarch64"))]
+        unsafe {
+            (self.purchase_asset_url)(out, this);
+        }
+    }
+
+    pub unsafe fn call_foothill_persistent_key(
+        &self,
+        out: *mut SharedPtr,
+        this: P,
+        a0: Str,
+        a1: Str,
+        a2: Str,
+        a3: Str,
+        a4: Str,
+        a5: Str,
+        a6: Str,
+        a7: Str,
+    ) {
+        // SAFETY: caller upholds symbol preconditions; trampoline puts `out` in x8 and 9 args.
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            let args = [
+                this as usize,
+                a0 as usize,
+                a1 as usize,
+                a2 as usize,
+                a3 as usize,
+                a4 as usize,
+                a5 as usize,
+                a6 as usize,
+                a7 as usize,
+            ];
+            lyra_sret_call9(
+                self.foothill_persistent_key as *const c_void,
+                out.cast(),
+                args.as_ptr(),
+            );
+        }
+        // SAFETY: caller upholds symbol preconditions.
+        #[cfg(not(target_arch = "aarch64"))]
+        unsafe {
+            (self.foothill_persistent_key)(out, this, a0, a1, a2, a3, a4, a5, a6, a7);
+        }
+    }
+
+    pub unsafe fn call_foothill_decrypt_context(
+        &self,
+        out: *mut SharedPtr,
+        this: P,
+        key: P,
+        kind: *const c_int,
+        flag: *const u8,
+    ) {
+        // SAFETY: caller upholds symbol preconditions; trampoline puts `out` in x8 on aarch64.
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            lyra_sret_call5(
+                self.foothill_decrypt_context as *const c_void,
+                out.cast(),
+                this as usize,
+                key as usize,
+                kind as usize,
+                flag as usize,
+                0,
+            );
+        }
+        // SAFETY: caller upholds symbol preconditions.
+        #[cfg(not(target_arch = "aarch64"))]
+        unsafe {
+            (self.foothill_decrypt_context)(out, this, key, kind, flag);
+        }
+    }
+}
+
+#[cfg(all(test, target_arch = "aarch64"))]
+mod sret_tests {
+    use super::*;
+
+    #[repr(C)]
+    #[derive(Debug, PartialEq, Eq)]
+    struct BigRet {
+        a: usize,
+        b: usize,
+        c: usize,
+    }
+
+    extern "C" fn ret5(a0: usize, a1: usize, a2: usize, a3: usize, a4: usize) -> BigRet {
+        BigRet {
+            a: a0 + a1,
+            b: a2 + a3,
+            c: a4,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    extern "C" fn ret9(
+        a0: usize,
+        a1: usize,
+        a2: usize,
+        a3: usize,
+        a4: usize,
+        a5: usize,
+        a6: usize,
+        a7: usize,
+        a8: usize,
+    ) -> BigRet {
+        BigRet {
+            a: a0 + a1 + a2,
+            b: a3 + a4 + a5,
+            c: a6 + a7 + a8,
+        }
+    }
+
+    #[test]
+    fn trampolines_pass_sret_in_x8_and_all_arguments() {
+        let mut out = BigRet { a: 0, b: 0, c: 0 };
+        // SAFETY: `ret5` returns a 24-byte #[repr(C)] struct via AAPCS64 x8.
+        unsafe {
+            lyra_sret_call5(
+                ret5 as *const c_void,
+                (&raw mut out).cast(),
+                10,
+                20,
+                30,
+                40,
+                50,
+            );
+        }
+        assert_eq!(
+            out,
+            BigRet {
+                a: 30,
+                b: 70,
+                c: 50
+            }
+        );
+
+        let args = [1usize, 2, 3, 4, 5, 6, 7, 8, 9];
+        // SAFETY: `ret9` returns a 24-byte #[repr(C)] struct via AAPCS64 x8 with 9 args.
+        unsafe {
+            lyra_sret_call9(ret9 as *const c_void, (&raw mut out).cast(), args.as_ptr());
+        }
+        assert_eq!(out, BigRet { a: 6, b: 15, c: 24 });
+    }
+}

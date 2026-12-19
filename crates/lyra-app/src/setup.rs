@@ -16,6 +16,9 @@ use std::{
     time::Duration,
 };
 
+#[cfg(target_arch = "aarch64")]
+const MANIFEST: &str = include_str!("../../../android/fairplay-libs-aarch64.lock");
+#[cfg(not(target_arch = "aarch64"))]
 const MANIFEST: &str = include_str!("../../../android/fairplay-libs.lock");
 const STUBS: [&str; 3] = ["libandroid.so", "libOpenSLES.so", "libdl.so"];
 /// The largest library is ~14 MiB.

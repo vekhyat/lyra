@@ -41,7 +41,12 @@ first_existing() { # first argument that exists, else the last one
     for p in "$@"; do last=$p; [ -e "$p" ] && { echo "$p"; return; }; done
     echo "$last"
 }
-[ -n "$lock" ] || lock=$(first_existing "$self_dir/../android/fairplay-libs.lock" "$self_dir/fairplay-libs.lock")
+arch=$(uname -m 2>/dev/null || echo x86_64)
+if [ "$arch" = "aarch64" ]; then
+    [ -n "$lock" ] || lock=$(first_existing "$self_dir/../android/fairplay-libs-aarch64.lock" "$self_dir/fairplay-libs.lock")
+else
+    [ -n "$lock" ] || lock=$(first_existing "$self_dir/../android/fairplay-libs.lock" "$self_dir/fairplay-libs.lock")
+fi
 [ -n "$stubs" ] || stubs=$(first_existing "$self_dir/../android/stubs/out" "$self_dir/android-stubs")
 [ -r "$lock" ] || { fail "cannot read $lock"; exit 1; }
 
