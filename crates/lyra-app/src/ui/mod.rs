@@ -105,7 +105,8 @@ pub fn view(s: &Lyra, cx: &mut Cx<Lyra>) -> El {
         .w_full()
         .h_full()
         .fill(t.bg)
-        .clip_rounded(0.0);
+        .clip_rounded(0.0)
+        .on_button(|s: &mut Lyra, button, _| crate::keys::on_button(s, button));
     if s.mini.active {
         cx.set_titlebar(rune::Titlebar::new(28.0).controls(false));
         return overlays(root.child(mini::view(s, w, h, t)), s, w, t);
