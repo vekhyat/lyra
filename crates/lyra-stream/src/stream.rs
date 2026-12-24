@@ -354,7 +354,12 @@ impl Track {
                 ),
             }
         }
-        let ((_, effective_want, variant), master) = chosen.zip(master).ok_or_else(|| {
+        let Some(master) = master else {
+            return Err(Error::Unavailable(
+                "Apple Music gave Lyra no stream for this song".into(),
+            ));
+        };
+        let (_, effective_want, variant) = chosen.ok_or_else(|| {
             Error::Unavailable(match eligible[0] {
                 Want::Atmos => "no Dolby Atmos variant in the master playlist".into(),
                 Want::Alac { .. } => "no ALAC variant in the master playlist".into(),

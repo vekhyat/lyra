@@ -8,7 +8,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Fixed
-- Lyra no longer crashes on songs that Apple does not offer as a normal stream (#47).
+- Lyra no longer crashes on the few songs that Apple does not offer as a stream. It cannot play them, and now says so (#47).
 - Lyra no longer crashes with "Illegal instruction" when you sign in, or at start once you are signed in, on processors without AVX2, such as Intel's from before 2013 (#49).
 
 ## [0.6.4] - 2026-12-23

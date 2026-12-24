@@ -796,7 +796,7 @@ impl Client {
         } else {
             self.lease_playlist(adam)
         };
-        url.filter(|u| !u.is_empty())
+        url.filter(|u| is_playlist(u))
     }
 
     fn lease_playlist(&self, adam: c_ulong) -> Option<String> {
@@ -913,6 +913,13 @@ impl Client {
         }
         true
     }
+}
+
+/// Whether Apple answered with a playlist. For a song without one it gives the address of an
+/// `.m4p` file instead, which Lyra cannot play.
+fn is_playlist(url: &str) -> bool {
+    let path = url.split(['?', '#']).next().unwrap_or_default();
+    path.ends_with(".m3u8")
 }
 
 fn check_decrypt_rc(rc: c_long, whole: usize) -> Result<(), bool> {
@@ -1304,6 +1311,16 @@ mod tests {
         }
         assert!(!downloads_allowed(&status(&mut records[..16])));
         assert!(!downloads_allowed(&StdVector::EMPTY));
+    }
+
+    #[test]
+    fn only_playlists_count_as_a_stream() {
+        assert!(is_playlist("https://a.example/P1_lossless.m3u8"));
+        assert!(is_playlist("https://a.example/P1_lossless.m3u8?key=1"));
+        assert!(!is_playlist(
+            "https://a.example/mzaf_1.plus.aac.a.m4p?x=.m3u8"
+        ));
+        assert!(!is_playlist(""));
     }
 
     #[test]
