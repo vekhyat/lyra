@@ -5,6 +5,12 @@ All notable changes to Lyra are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- Lyra no longer crashes on songs that Apple does not offer as a normal stream (#47).
+- Lyra no longer crashes with "Illegal instruction" when you sign in, or at start once you are signed in, on processors without AVX2, such as Intel's from before 2013 (#49).
+
 ## [0.6.4] - 2026-12-23
 
 ### Changed

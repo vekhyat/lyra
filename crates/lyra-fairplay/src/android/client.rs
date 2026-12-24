@@ -801,17 +801,8 @@ impl Client {
 
     fn lease_playlist(&self, adam: c_ulong) -> Option<String> {
         let a = self.apple;
-        let hls = s(c"HLS");
-        // The flavor list exactly as Apple's own callers have always built it: begin at the
-        // string, end one byte past it. Apple reads it as a vector of zero strings.
-        let begin = hls.as_raw().cast_mut().cast::<c_void>();
-        // SAFETY: one byte into the 24-byte string.
-        let end = unsafe { begin.cast::<u8>().add(1) }.cast();
-        let flavors = StdVector {
-            begin,
-            end,
-            cap: end,
-        };
+        let hls = [s(c"HLS")];
+        let flavors = StdVector::borrowed(&hls);
         let offline: u8 = 0;
         call("playlist request", || {
             let mut response = SharedPtr::NULL;

@@ -42,6 +42,18 @@ impl StdVector {
         cap: ptr::null_mut(),
     };
 
+    /// `items` for a call that takes a vector by const reference. Apple's loops stop only where
+    /// an element ends exactly at `end`, so the bounds come from the slice and never by hand.
+    pub fn borrowed<T>(items: &[T]) -> StdVector {
+        let range = items.as_ptr_range();
+        let end = range.end.cast_mut().cast();
+        StdVector {
+            begin: range.start.cast_mut().cast(),
+            end,
+            cap: end,
+        }
+    }
+
     /// The elements, `size` bytes each.
     ///
     /// # Safety
@@ -381,16 +393,26 @@ mod tests {
     #[test]
     fn vectors_list_their_elements() {
         let items = [SharedPtr::NULL; 3];
-        let v = StdVector {
-            begin: items.as_ptr().cast_mut().cast(),
-            // SAFETY: one past the end of `items`.
-            end: unsafe { items.as_ptr().add(3) }.cast_mut().cast(),
-            cap: ptr::null_mut(),
-        };
+        let v = StdVector::borrowed(&items);
         // SAFETY: v spans `items`.
         assert_eq!(unsafe { v.items::<SharedPtr>() }.len(), 3);
         // SAFETY: an empty vector.
         assert!(unsafe { StdVector::EMPTY.items::<SharedPtr>() }.is_empty());
+    }
+
+    /// Apple walks a list of strings 24 bytes at a time until it stands exactly on `end`.
+    #[test]
+    fn a_list_of_strings_ends_after_its_last_string() {
+        let names = [StdString::borrowed(c"HLS"), StdString::borrowed(c"HQ")];
+        let v = StdVector::borrowed(&names);
+        assert_eq!(v.end as usize - v.begin as usize, 2 * 24);
+        assert_eq!(v.cap, v.end);
+        // SAFETY: v spans `names`.
+        let read: Vec<_> = unsafe { v.items::<StdString>() }
+            .iter()
+            .map(StdString::bytes)
+            .collect();
+        assert_eq!(read, [&b"HLS"[..], b"HQ"]);
     }
 }
 
