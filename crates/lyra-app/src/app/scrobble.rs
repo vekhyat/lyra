@@ -24,10 +24,22 @@ pub enum LastFmStatus {
     },
 }
 
+/// Lyra's own Last.fm API account, which release builds get from the environment. Without it
+/// (a build from source) people enter their own.
+fn lyra_api_account() -> Option<ScrobbleConfig> {
+    let set = |v: Option<&str>| v.filter(|v| !v.is_empty()).map(str::to_owned);
+    Some(ScrobbleConfig {
+        api_key: set(option_env!("LYRA_LASTFM_API_KEY"))?,
+        api_secret: set(option_env!("LYRA_LASTFM_API_SECRET"))?,
+    })
+}
+
 /// Encapsulated Last.fm scrobbling state held by [`Lyra`].
 pub struct LastFmState {
     pub scrobbler: Option<Scrobbler>,
     pub status: LastFmStatus,
+    /// The API account to connect with. None asks for one in Settings.
+    pub api_account: Option<ScrobbleConfig>,
     pub api_key_input: TextEdit,
     pub api_secret_input: SecretInput,
     pub busy: bool,
@@ -55,6 +67,7 @@ impl LastFmState {
         Self {
             scrobbler: None,
             status: LastFmStatus::Disconnected,
+            api_account: lyra_api_account(),
             api_key_input: TextEdit::new(""),
             api_secret_input: SecretInput::empty().single_line(),
             busy: false,
@@ -143,19 +156,20 @@ impl Lyra {
             self.lastfm.error = Some("Turn off Offline Mode to connect to Last.fm.".into());
             return;
         }
-        let api_key = self.lastfm.api_key_input.text.trim().to_string();
-        let api_secret = self
-            .lastfm
-            .api_secret_input
-            .expose_secret(|secret| secret.trim().to_string());
-        if api_key.is_empty() || api_secret.is_empty() {
+        let cfg = match self.lastfm.api_account.clone() {
+            Some(cfg) => cfg,
+            None => ScrobbleConfig {
+                api_key: self.lastfm.api_key_input.text.trim().to_string(),
+                api_secret: self
+                    .lastfm
+                    .api_secret_input
+                    .expose_secret(|secret| secret.trim().to_string()),
+            },
+        };
+        if cfg.api_key.is_empty() || cfg.api_secret.is_empty() {
             self.lastfm.error = Some("Enter your Last.fm API key and API secret.".into());
             return;
         }
-        let cfg = ScrobbleConfig {
-            api_key,
-            api_secret,
-        };
         let scrobbler = Scrobbler::new(cfg, None);
         self.start_lastfm_auth(scrobbler, None);
     }

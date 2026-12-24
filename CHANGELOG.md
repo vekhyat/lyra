@@ -7,6 +7,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+- Connecting Last.fm no longer needs an API key of your own. Press Connect Last.fm and allow Lyra in your browser. Builds from source still ask for a key (#48).
+
 ### Fixed
 - Settings no longer says that Last.fm API keys are free. Last.fm now only lets Pro subscribers create new ones, but keys that already exist keep working (#48).
 

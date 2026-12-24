@@ -39,6 +39,23 @@ fn disconnected_body(s: &Lyra, w: f32, t: Theme) -> El {
         },
         t,
     );
+    let foot = row()
+        .gap(12.0)
+        .center_y()
+        .w_full()
+        .child(match &s.lastfm.error {
+            Some(err) => kit::label_wrap(err, theme::SMALL, t.red)
+                .key("lastfm-error")
+                .role("status")
+                .grow(1.0)
+                .shrink(),
+            None => el().grow(1.0),
+        })
+        .child(maybe_press(connect, busy, Lyra::lastfm_begin_auth));
+    let body = col().key("lastfm-disconnected").gap(12.0).w_full();
+    if s.lastfm.api_account.is_some() {
+        return body.child(foot);
+    }
     let intro = row()
         .w_full()
         .flex_wrap()
@@ -85,26 +102,7 @@ fn disconnected_body(s: &Lyra, w: f32, t: Theme) -> El {
                 .on_submit(|s: &mut Lyra, _tx: &mut rune::Tx| s.lastfm_begin_auth()),
             t,
         ));
-    let foot = row()
-        .gap(12.0)
-        .center_y()
-        .w_full()
-        .child(match &s.lastfm.error {
-            Some(err) => kit::label_wrap(err, theme::SMALL, t.red)
-                .key("lastfm-error")
-                .role("status")
-                .grow(1.0)
-                .shrink(),
-            None => el().grow(1.0),
-        })
-        .child(maybe_press(connect, busy, Lyra::lastfm_begin_auth));
-    col()
-        .key("lastfm-disconnected")
-        .gap(12.0)
-        .w_full()
-        .child(intro)
-        .child(inputs)
-        .child(foot)
+    body.child(intro).child(inputs).child(foot)
 }
 
 fn awaiting_auth_body(s: &Lyra, t: Theme) -> El {
@@ -267,6 +265,7 @@ mod tests {
         app.sync = true;
         app.boot();
         app.go(Page::Settings);
+        app.lastfm.api_account = None;
 
         // Tall viewport so the entire Settings page renders without scrolling in tests.
         let mut rt = settings_runtime(app, (1060.0, 3600.0));
@@ -346,11 +345,33 @@ mod tests {
     }
 
     #[test]
+    fn lastfm_connects_without_a_key_when_lyra_has_its_own() {
+        let mut app = Lyra::new(Backend::mock(), Saved::default());
+        app.sync = true;
+        app.boot();
+        app.go(Page::Settings);
+        app.lastfm.api_account = Some(lyra_scrobble::ScrobbleConfig {
+            api_key: "key".into(),
+            api_secret: "secret".into(),
+        });
+        let mut rt = settings_runtime(app, (1060.0, 3600.0));
+        assert!(rt.find("lastfm-connect").is_some());
+        assert!(rt.find("lastfm-create-key").is_none());
+        assert!(rt.find("lastfm-api-key-input").is_none());
+        assert!(rt.find("lastfm-api-secret-input").is_none());
+
+        rt.click("lastfm-connect");
+        rt.frame(0.3);
+        assert_eq!(rt.state.lastfm.error, None);
+    }
+
+    #[test]
     fn lastfm_card_lays_out_cleanly_at_narrow_width() {
         let mut app = Lyra::new(Backend::mock(), Saved::default());
         app.sync = true;
         app.boot();
         app.go(Page::Settings);
+        app.lastfm.api_account = None;
         let mut rt = settings_runtime(app, (560.0, 2800.0));
         assert!(rt.find("lastfm-disconnected").is_some());
         assert!(rt.find("lastfm-api-key-input").is_some());
