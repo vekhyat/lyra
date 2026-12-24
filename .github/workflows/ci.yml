@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   lint:
-    name: C format and shell syntax
+    name: C format, shell syntax and linker binaries
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -39,6 +39,8 @@ jobs:
           for f in install.sh scripts/*.sh android/*.sh; do
             case "$(head -n 1 "$f")" in *bash*) bash -n "$f" ;; *) sh -n "$f" ;; esac
           done
+      - name: Android linker runs on older processors
+        run: bash scripts/check-cpu.sh android
 
   rust:
     name: Rust workspace

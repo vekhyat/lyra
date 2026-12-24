@@ -1,5 +1,5 @@
 #!/bin/sh
-# The checks CI runs: C formatting, rustfmt, clippy and shell syntax.
+# The checks CI runs: C formatting, rustfmt, clippy, shell syntax and the linker binaries.
 #   scripts/lint.sh         check only
 #   scripts/lint.sh --fix   format the C and Rust sources first
 set -u
@@ -35,6 +35,9 @@ for f in install.sh scripts/*.sh android/*.sh; do
         *) check sh -n "$f" ;;
     esac
 done
+
+section "Android linker runs on older processors"
+check bash scripts/check-cpu.sh android
 
 if [ "$status" = 0 ]; then echo; echo "All checks passed."; else echo; echo "Some checks failed."; fi
 exit "$status"
