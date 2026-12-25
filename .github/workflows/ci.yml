@@ -1,9 +1,16 @@
 name: CI
 
 on:
+  # Nothing in these paths is compiled or tested. Release checks (workflow_call) always run.
   push:
     branches: [main]
+    paths-ignore: &no-code
+      - "**/*.md"
+      - "site/**"
+      - "assets/screenshots/**"
+      - "packaging/aur/**"
   pull_request:
+    paths-ignore: *no-code
   workflow_dispatch:
   # release.yml runs these checks on the tag before it publishes anything.
   workflow_call:
