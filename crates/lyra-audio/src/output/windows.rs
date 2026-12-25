@@ -187,6 +187,8 @@ struct Stream {
     /// Windows' mixer and the device.
     drain: Duration,
     exclusive: bool,
+    /// Signalled by the device. Each stream has its own, so none hears of another's device.
+    wants_audio: Event,
 }
 
 /// Whether the device is gone, rather than busy or unable to play the song.
@@ -200,13 +202,8 @@ fn is_loss(e: &windows::core::Error) -> bool {
 }
 
 impl Stream {
-    fn open(
-        all: &IMMDeviceEnumerator,
-        output: &Output,
-        rate: u32,
-        channels: u8,
-        wants_audio: &Event,
-    ) -> Result<Stream> {
+    fn open(all: &IMMDeviceEnumerator, output: &Output, rate: u32, channels: u8) -> Result<Stream> {
+        let wants_audio = Event::new()?;
         let device = match &output.target {
             Some(id) => {
                 let id: Vec<u16> = id.encode_utf16().chain([0]).collect();
@@ -239,7 +236,14 @@ impl Stream {
             drain: crate::frames_time(buffer.into(), rate)
                 + Duration::from_nanos(delay.max(0) as u64 * 100),
             exclusive: output.exclusive,
+            wants_audio,
         })
+    }
+
+    /// Fails once the device is gone. A device that is gone no longer asks for audio.
+    fn check(&self) -> windows::core::Result<()> {
+        // SAFETY: a live client.
+        unsafe { self.client.GetCurrentPadding() }.map(drop)
     }
 
     /// Fills the free part of the device's buffer from `rt`, at `gain`. After the song's end that
@@ -627,8 +631,7 @@ fn play(
 ) -> Result<Option<Interrupted>> {
     let shared = rt.shared.clone();
     let all = devices::enumerator()?;
-    let wants_audio = Event::new()?;
-    let mut stream = Stream::open(&all, output, rate, channels, &wants_audio)?;
+    let mut stream = Stream::open(&all, output, rate, channels)?;
     let _priority = Priority::raise();
     let mut gain = Gain(volume_gain(controls.volume()));
     let mut scratch = Vec::new();
@@ -643,13 +646,33 @@ fn play(
     while !controls.stopped.load(Ordering::Acquire) {
         settings.sync(controls);
         let paused = controls.paused.load(Ordering::Acquire);
+        // Follow the system's choice of output, as other apps do: at once when starting, but not
+        // while the last sound before a pause or the song's end is still coming out.
+        let starting = !playing && !paused;
+        if output.target.is_none()
+            && (starting || last_check.elapsed() >= DEFAULT_CHECK)
+            && !(playing && paused)
+            && ended.is_none()
+        {
+            last_check = Instant::now();
+            if let Ok(id) = devices::default_device(&all).and_then(|d| devices::id(&d))
+                && id != stream.id
+            {
+                // The next song asks the list what this output can play.
+                devices::invalidate_cache();
+                if let Ok(next) = Stream::open(&all, output, rate, channels) {
+                    log::info!("playing on {} now", next.name);
+                    // SAFETY: a live client.
+                    let _ = unsafe { stream.client.Stop() };
+                    stream = next;
+                    playing = false;
+                }
+            }
+        }
         let mut step = || -> windows::core::Result<()> {
             if !playing {
                 if paused {
-                    // Nothing to do, but the call fails once the device is gone.
-                    // SAFETY: a live client.
-                    unsafe { stream.client.GetCurrentPadding() }?;
-                    return Ok(());
+                    return stream.check();
                 }
                 shared.hold.store(false, Ordering::Release);
                 // The volume may have changed during the pause; there is no sound to ramp from.
@@ -666,6 +689,9 @@ fn play(
             if shared.hold.swap(paused, Ordering::AcqRel) != paused {
                 hold_since = Instant::now();
                 last_progress = Instant::now();
+                if !paused {
+                    gain = Gain(volume_gain(controls.volume()));
+                }
             }
             if paused && hold_since.elapsed() >= stream.drain {
                 // SAFETY: a live client; stopped, it may drop the silence it still holds.
@@ -677,9 +703,10 @@ fn play(
                 return Ok(());
             }
             if asked || !stream.exclusive {
-                stream.fill(&mut rt, &mut scratch, &mut gain.to(controls.volume()))?;
+                stream.fill(&mut rt, &mut scratch, &mut gain.to(controls.volume()))
+            } else {
+                stream.check()
             }
-            Ok(())
         };
         let lost = match step() {
             Ok(()) => false,
@@ -708,26 +735,8 @@ fn play(
                 "no progress at {rate} Hz; check device availability and other streams"
             )));
         }
-        if output.target.is_none() && last_check.elapsed() >= DEFAULT_CHECK {
-            last_check = Instant::now();
-            // Follow the system's choice of output, as other apps do.
-            if let Ok(id) = devices::default_device(&all).and_then(|d| devices::id(&d))
-                && id != stream.id
-            {
-                // The next song asks the list what this output can play.
-                devices::invalidate_cache();
-                if let Ok(next) = Stream::open(&all, output, rate, channels, &wants_audio) {
-                    log::info!("playing on {} now", next.name);
-                    // SAFETY: a live client.
-                    let _ = unsafe { stream.client.Stop() };
-                    stream = next;
-                    playing = false;
-                    continue;
-                }
-            }
-        }
         // The device wakes a playing stream each time it wants audio.
-        let events = [wants_audio.0, changed.0];
+        let events = [stream.wants_audio.0, changed.0];
         // SAFETY: live events.
         let woken =
             unsafe { WaitForMultipleObjects(&events, false, if playing { 100 } else { 250 }) };

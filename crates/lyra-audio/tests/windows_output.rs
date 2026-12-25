@@ -220,18 +220,24 @@ fn a_pause_loses_nothing_and_repeats_nothing() {
 #[test]
 #[ignore = "plays through the default audio output"]
 fn a_song_muted_while_paused_resumes_in_silence() {
-    let (rate, heard) = play_and("mute", 1.0, |player| {
-        std::thread::sleep(Duration::from_millis(700));
-        player.pause();
-        std::thread::sleep(Duration::from_millis(400));
-        player.set_volume(0.0);
-        player.resume();
-    });
-    let last = heard.iter().rposition(|s| s.abs() > 0.001).unwrap();
-    let first = heard.iter().position(|s| s.abs() > 0.001).unwrap();
-    let secs = (last - first) as f64 / f64::from(rate);
-    println!("heard {secs:.3} s from first to last sound");
-    assert!(secs < 0.9, "sound came back after muting: {secs} s");
+    // Resumed after the device has stopped, and while the pause is still on its way.
+    for pause in [400, 20] {
+        let (rate, heard) = play_and("mute", 1.0, |player| {
+            std::thread::sleep(Duration::from_millis(700));
+            player.pause();
+            std::thread::sleep(Duration::from_millis(pause));
+            player.set_volume(0.0);
+            player.resume();
+        });
+        let last = heard.iter().rposition(|s| s.abs() > 0.001).unwrap();
+        let first = heard.iter().position(|s| s.abs() > 0.001).unwrap();
+        let secs = (last - first) as f64 / f64::from(rate);
+        let silence = heard[first..last].iter().filter(|s| s.abs() < 1e-5);
+        let gap = silence.count() as f64 / f64::from(rate);
+        println!("{pause} ms: heard {secs:.3} s from first to last sound, {gap:.3} s silent");
+        assert!(secs < 0.9, "sound came back after muting: {secs} s");
+        assert!(gap < 0.003, "sound came back after {gap} s of silence");
+    }
 }
 
 /// Nothing can listen in on an exclusive stream, so this checks its length alone.
