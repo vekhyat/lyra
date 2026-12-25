@@ -13,7 +13,7 @@ use lyra_core::{
     Artwork, Error, PlaybackPref, Result,
     downloads::{Collection, Progress},
 };
-use lyra_fairplay::FairPlay;
+use lyra_fairplay::{Account, FairPlay};
 use lyra_stream::{downloads::Store, hls, library, stream::Track};
 
 use super::{NativePlayback, RESTORE_WAIT, audio_err, stream_err, wants_for};
@@ -50,18 +50,11 @@ pub(super) fn open_pinned_library_decoder(
 ///
 /// Preserves the key store when Offline Mode is enabled OR when at least one
 /// pinned FairPlay download still has a fresh cached lease in `leases.json`.
-/// Otherwise clears stale DRM lease markers so UI status stays accurate.
 pub(super) fn startup_preserve_key_store(store: Option<&Store>, offline_mode: bool) -> bool {
     if offline_mode {
         return true;
     }
-    if store.is_some_and(Store::has_fresh_drm_lease) {
-        return true;
-    }
-    if let Some(store) = store {
-        let _ = store.clear_drm_leases();
-    }
-    false
+    store.is_some_and(Store::has_fresh_drm_lease)
 }
 
 /// Verifies that a pinned FairPlay download still has a valid non-expired cached lease before
@@ -119,6 +112,33 @@ pub(super) fn refresh_download_lease_async(
                 let _ = store.record_lease_at(&track.song.id, true, Some(ts));
             }
         });
+}
+
+/// Once the saved session is ready, keeps the keys of downloads that have none: Apple gave none
+/// when they were downloaded, or an older Lyra kept none.
+pub(super) fn keep_missing_keys_later(store: Store, account: Arc<Account>) {
+    let _ = thread::Builder::new()
+        .name("lyra-missing-keys".into())
+        .spawn(move || {
+            let Ok(Some(fairplay)) = account.wait_fairplay(RESTORE_WAIT, || false) else {
+                return;
+            };
+            // Playback goes first: a key request holds up decryption.
+            thread::sleep(Duration::from_secs(5));
+            keep_missing_keys(&store, |track| keep_download_keys(&fairplay, track));
+        });
+}
+
+/// Asks once per download, and no further once one fails: without a connection the others would
+/// fail too. The next start goes on, in another order.
+fn keep_missing_keys(store: &Store, mut keep: impl FnMut(&Track) -> Option<u64>) {
+    for id in store.without_keys() {
+        let Ok(Some(track)) = store.track(&id) else {
+            continue;
+        };
+        let Some(kept_at) = keep(&track) else { return };
+        let _ = store.record_lease_at(&id, true, Some(kept_at));
+    }
 }
 
 impl NativePlayback {
@@ -447,10 +467,50 @@ mod tests {
         store.record_lease("42", true, true).unwrap();
         assert!(startup_preserve_key_store(Some(&store), false));
 
-        // Expired DRM lease -> clears key store and drops stale cached timestamps.
+        // Expired DRM lease -> clears key store.
         store.record_lease_at("42", true, Some(1)).unwrap();
         assert!(!startup_preserve_key_store(Some(&store), false));
         assert_eq!(store.offline_status("42"), OfflineStatus::NeedsOnlineKey);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn downloads_without_a_key_get_one_and_a_failure_ends_the_round() {
+        let root = temp_dir("missing-keys");
+        let store = Store::in_dir(root.clone());
+        for id in ["1", "2", "3"] {
+            pin_fixture_upload(&store, id);
+            store.record_lease_at(id, true, None).unwrap();
+        }
+        // An expired key is asked for again when the song plays, not here.
+        store.record_lease_at("3", true, Some(1)).unwrap();
+
+        let mut asked = 0;
+        keep_missing_keys(&store, |_| {
+            asked += 1;
+            None
+        });
+        assert_eq!(asked, 1);
+        assert_eq!(store.without_keys().len(), 2);
+
+        let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
+        let mut asked = Vec::new();
+        keep_missing_keys(&store, |track| {
+            asked.push(track.song.id.clone());
+            Some(now)
+        });
+        asked.sort();
+        assert_eq!(asked, ["1", "2"]);
+        assert!(store.without_keys().is_empty());
+        assert!(store.offline_status("1").is_playable_offline());
+
+        // The next start leaves the expired key alone too.
+        assert!(startup_preserve_key_store(Some(&store), false));
+        store.record_lease_at("1", true, Some(1)).unwrap();
+        store.record_lease_at("2", true, Some(1)).unwrap();
+        assert!(!startup_preserve_key_store(Some(&store), false));
+        assert!(store.without_keys().is_empty());
 
         let _ = std::fs::remove_dir_all(&root);
     }

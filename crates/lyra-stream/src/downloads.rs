@@ -423,6 +423,20 @@ impl Store {
         out
     }
 
+    /// The pinned FairPlay tracks no key is kept for, in no particular order.
+    pub fn without_keys(&self) -> Vec<String> {
+        let leases = self.read_leases();
+        let kept = |id: &String| {
+            let entry = leases.entries.get(id);
+            entry.is_some_and(|e| e.offline_lease_cached_at_unix.is_some())
+        };
+        self.offline_statuses()
+            .into_iter()
+            .filter(|(id, status)| *status == OfflineStatus::NeedsOnlineKey && !kept(id))
+            .map(|(id, _)| id)
+            .collect()
+    }
+
     /// True if at least one pinned FairPlay track has a non-expired cached key lease.
     pub fn has_fresh_drm_lease(&self) -> bool {
         self.has_fresh_drm_lease_at(now_unix_secs())
