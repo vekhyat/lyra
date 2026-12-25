@@ -1,9 +1,8 @@
-//! Linux MPRIS2 D-Bus media controls for Lyra.
+//! Media controls for Lyra: MPRIS2 over D-Bus on Linux, the system media controls on Windows.
 //!
 //! Exposes `org.mpris.MediaPlayer2`, `org.mpris.MediaPlayer2.Player`, and the optional
 //! `org.lyra.Control` interface on the session bus under `org.mpris.MediaPlayer2.lyra` using
-//! `zbus::blocking` (no tokio runtime). On non-Linux targets, compiles to a no-op stub with
-//! the same API.
+//! `zbus::blocking` (no tokio runtime). Elsewhere, compiles to a no-op stub with the same API.
 #![forbid(unsafe_code)]
 
 use std::time::Duration;
@@ -11,7 +10,8 @@ use std::time::Duration;
 use lyra_core::{PlayerStatus, StreamQuality, Track};
 use serde::{Deserialize, Serialize};
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", windows, test))]
+#[cfg_attr(windows, allow(dead_code))] // Windows asks for less than D-Bus does.
 mod state;
 
 #[cfg(target_os = "linux")]
@@ -19,9 +19,14 @@ mod linux;
 #[cfg(target_os = "linux")]
 use linux::PlatformMpris;
 
-#[cfg(any(not(target_os = "linux"), test))]
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows::PlatformMpris;
+
+#[cfg(any(not(any(target_os = "linux", windows)), test))]
 mod stub;
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 use stub::PlatformMpris;
 
 /// Well-known D-Bus service name registered on the session bus.
@@ -194,7 +199,8 @@ pub(crate) fn validate_play_tracks(
 /// Error returned when the MPRIS2 service cannot be registered on the session bus.
 #[derive(Debug, thiserror::Error)]
 pub enum MprisError {
-    #[error("session D-Bus error: {0}")]
+    #[cfg_attr(windows, error("system media controls: {0}"))]
+    #[cfg_attr(not(windows), error("session D-Bus error: {0}"))]
     Bus(String),
 }
 
