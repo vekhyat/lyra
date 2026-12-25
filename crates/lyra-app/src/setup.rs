@@ -9,7 +9,6 @@ use std::{
     fs::{self, File},
     io::{Read, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
@@ -17,11 +16,18 @@ use std::{
     time::Duration,
 };
 
+#[cfg(unix)]
+use std::process::{Command, Stdio};
+
 #[cfg(target_arch = "aarch64")]
 const MANIFEST: &str = include_str!("../../../android/fairplay-libs-aarch64.lock");
 #[cfg(not(target_arch = "aarch64"))]
 const MANIFEST: &str = include_str!("../../../android/fairplay-libs.lock");
+#[cfg(unix)]
 const STUBS: [&str; 3] = ["libandroid.so", "libOpenSLES.so", "libdl.so"];
+/// lyra-bionic does without them.
+#[cfg(windows)]
+const STUBS: [&str; 0] = [];
 /// The largest library is ~14 MiB.
 const MAX_BYTES: u64 = 64 << 20;
 const WORKERS: usize = 4;
@@ -262,6 +268,7 @@ pub fn install(progress: &Progress) -> Result<(), String> {
         .collect();
     let srcs: Vec<&str> = sources().collect();
     fetch_libraries(agent(), &srcs, &dest, &todo, progress, env_proxy_outcome())?;
+    #[cfg(unix)]
     install_stubs()?;
     if installed() {
         Ok(())
@@ -552,6 +559,7 @@ fn download(
         .map_err(DownloadError::Copy)
 }
 
+#[cfg(unix)]
 /// The libandroid/libOpenSLES/libdl stubs ship beside the helper script, which copies
 /// them (or builds them with a C compiler). Every library is already current by now,
 /// so the script downloads nothing.

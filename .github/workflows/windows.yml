@@ -41,3 +41,25 @@ jobs:
           LYRA_SMOKE_LIB64: ${{ runner.temp }}\lib64
           RUST_LOG: debug
         run: cargo test -p lyra-fairplay --lib load_resolve -- --ignored --nocapture
+
+  mock-app:
+    name: App on mock data
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: cargo test --no-default-features -p lyra-app --bin lyra
+      - name: Draw the home page
+        if: ${{ !cancelled() }}
+        run: |
+          cargo build --no-default-features -p lyra-app
+          mkdir -p snaps
+          target/debug/lyra.exe --snap snaps/home.png --scene home-playing --size 1440x900 --scale 1 --settle
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: snaps
+          path: snaps
+          retention-days: 3

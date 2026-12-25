@@ -608,6 +608,7 @@ fn extract_tar_gz_reader<R: Read>(
         }
         ensure_no_symlinks_under(dest, &rel)?;
         let target = dest.join(&rel);
+        #[cfg(unix)]
         let safe_mode = sanitize_file_mode(raw_mode);
         let mut opts = OpenOptions::new();
         opts.write(true).create_new(true);
@@ -853,10 +854,12 @@ fn create_safe_dir(dest: &Path, rel: &Path, raw_mode: u32) -> Result<(), String>
     Ok(())
 }
 
+#[cfg(unix)]
 fn sanitize_file_mode(raw: u32) -> u32 {
     (raw & 0o755) | 0o600
 }
 
+#[cfg(unix)]
 fn sanitize_dir_mode(raw: u32) -> u32 {
     (raw & 0o755) | 0o700
 }
@@ -1122,6 +1125,7 @@ mod tests {
     }
 
     /// Downloads the published v0.1.0 AppImage over a stand-in file, as an update would.
+    #[cfg(unix)]
     #[test]
     #[ignore = "downloads ~30 MB from GitHub"]
     fn replaces_an_appimage_from_a_live_release() {

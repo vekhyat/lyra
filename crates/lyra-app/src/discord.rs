@@ -3,10 +3,16 @@
 use lyra_core::Track;
 use serde_json::{Value, json};
 use std::io::{self, Read, Write};
-use std::os::unix::net::UnixStream;
+#[cfg(unix)]
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// The connection to Discord: a Unix socket, or on Windows a named pipe, which opens as a file.
+#[cfg(windows)]
+use std::fs::File as Stream;
+#[cfg(unix)]
+use std::os::unix::net::UnixStream as Stream;
 
 const APPLICATION_ID: &str = "1583437952560926782";
 const RETRY: Duration = Duration::from_secs(5);
@@ -117,6 +123,7 @@ fn activity(song: &Track, storefront: &str, start: u64, duration: u64) -> Value 
     a
 }
 
+#[cfg(unix)]
 fn socket_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     for key in ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"] {
@@ -142,13 +149,15 @@ fn socket_dirs() -> Vec<PathBuf> {
     dirs
 }
 
+#[cfg(unix)]
 fn current_uid() -> u32 {
     rustix::process::geteuid().as_raw()
 }
 
+#[cfg(unix)]
 /// Verifies `path` is a real Unix socket (without following symlinks) owned by `expected_uid`,
 /// connects to it, and verifies the connected peer's UID via `SO_PEERCRED` before returning.
-fn connect_verified(path: &Path, expected_uid: u32) -> io::Result<UnixStream> {
+fn connect_verified(path: &Path, expected_uid: u32) -> io::Result<Stream> {
     use std::os::unix::fs::{FileTypeExt, MetadataExt};
 
     let meta = std::fs::symlink_metadata(path)?;
@@ -169,12 +178,13 @@ fn connect_verified(path: &Path, expected_uid: u32) -> io::Result<UnixStream> {
             "Discord IPC socket is owned by another user",
         ));
     }
-    let stream = UnixStream::connect(path)?;
+    let stream = Stream::connect(path)?;
     verify_peer_uid(&stream, expected_uid)?;
     Ok(stream)
 }
 
-fn verify_peer_uid(stream: &UnixStream, expected_uid: u32) -> io::Result<()> {
+#[cfg(unix)]
+fn verify_peer_uid(stream: &Stream, expected_uid: u32) -> io::Result<()> {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     {
         let cred = rustix::net::sockopt::socket_peercred(stream).map_err(|err| {
@@ -202,7 +212,8 @@ fn verify_peer_uid(stream: &UnixStream, expected_uid: u32) -> io::Result<()> {
     }
 }
 
-fn connect() -> io::Result<UnixStream> {
+#[cfg(unix)]
+fn connect() -> io::Result<Stream> {
     let uid = current_uid();
     for dir in socket_dirs() {
         if !dir.is_dir() {
@@ -221,13 +232,27 @@ fn connect() -> io::Result<UnixStream> {
     Err(io::ErrorKind::NotConnected.into())
 }
 
-fn send(stream: &mut UnixStream, op: u32, data: &[u8]) -> io::Result<()> {
+/// Discord's pipe belongs to the user it runs as.
+#[cfg(windows)]
+fn connect() -> io::Result<Stream> {
+    for n in 0..10 {
+        let path = format!(r"\\.\pipe\discord-ipc-{n}");
+        if let Ok(pipe) = Stream::options().read(true).write(true).open(path)
+            && let Ok(stream) = handshake(pipe, APPLICATION_ID)
+        {
+            return Ok(stream);
+        }
+    }
+    Err(io::ErrorKind::NotConnected.into())
+}
+
+fn send(stream: &mut Stream, op: u32, data: &[u8]) -> io::Result<()> {
     stream.write_all(&op.to_le_bytes())?;
     stream.write_all(&(data.len() as u32).to_le_bytes())?;
     stream.write_all(data)
 }
 
-fn receive(stream: &mut UnixStream) -> io::Result<(u32, Vec<u8>)> {
+fn receive(stream: &mut Stream) -> io::Result<(u32, Vec<u8>)> {
     let mut header = [0; 8];
     stream.read_exact(&mut header)?;
     let op = u32::from_le_bytes(header[..4].try_into().unwrap());
@@ -240,7 +265,7 @@ fn receive(stream: &mut UnixStream) -> io::Result<(u32, Vec<u8>)> {
     Ok((op, data))
 }
 
-fn reply(stream: &mut UnixStream, expected: &str) -> io::Result<()> {
+fn reply(stream: &mut Stream, expected: &str) -> io::Result<()> {
     for _ in 0..8 {
         let (op, data) = receive(stream)?;
         match op {
@@ -261,10 +286,14 @@ fn reply(stream: &mut UnixStream, expected: &str) -> io::Result<()> {
     Err(io::ErrorKind::InvalidData.into())
 }
 
-fn handshake(mut stream: UnixStream, id: &str) -> io::Result<UnixStream> {
-    let timeout = Some(Duration::from_secs(2));
-    stream.set_read_timeout(timeout)?;
-    stream.set_write_timeout(timeout)?;
+fn handshake(mut stream: Stream, id: &str) -> io::Result<Stream> {
+    // A pipe has no timeouts. Only this thread waits for Discord either way.
+    #[cfg(unix)]
+    {
+        let timeout = Some(Duration::from_secs(2));
+        stream.set_read_timeout(timeout)?;
+        stream.set_write_timeout(timeout)?;
+    }
     send(
         &mut stream,
         0,
@@ -274,7 +303,7 @@ fn handshake(mut stream: UnixStream, id: &str) -> io::Result<UnixStream> {
     Ok(stream)
 }
 
-fn publish(stream: &mut UnixStream, activity: Option<&Value>, nonce: u64) -> io::Result<()> {
+fn publish(stream: &mut Stream, activity: Option<&Value>, nonce: u64) -> io::Result<()> {
     let nonce = nonce.to_string();
     let payload = json!({
         "cmd": "SET_ACTIVITY",
@@ -287,7 +316,7 @@ fn publish(stream: &mut UnixStream, activity: Option<&Value>, nonce: u64) -> io:
 
 fn run(
     rx: mpsc::Receiver<Option<Value>>,
-    connect: impl Fn() -> io::Result<UnixStream>,
+    connect: impl Fn() -> io::Result<Stream>,
     retry: Duration,
 ) {
     let mut socket = None;
@@ -350,10 +379,11 @@ fn run(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use lyra_core::Artwork;
+    use std::os::unix::net::UnixStream;
 
     fn song() -> Track {
         Track {
