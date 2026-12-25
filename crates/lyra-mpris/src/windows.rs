@@ -92,6 +92,8 @@ impl PlatformMpris {
         // Lyra answers the buttons, not the player.
         player.CommandManager()?.SetIsEnabled(false)?;
         let controls = player.SystemMediaTransportControls()?;
+        // With the player's own answers off, the controls stay hidden until they are switched on.
+        controls.SetIsEnabled(true)?;
         controls.SetIsPlayEnabled(true)?;
         controls.SetIsPauseEnabled(true)?;
         controls.SetIsStopEnabled(true)?;
