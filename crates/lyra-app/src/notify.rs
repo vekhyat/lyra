@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 use std::sync::atomic::Ordering;
 
 use lyra_core::Track;
@@ -101,7 +101,7 @@ pub fn should_notify(
 /// Manages track-change desktop notifications, replacing the previous popup on subsequent tracks.
 #[derive(Default)]
 pub struct Notifier {
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
     last_id: Arc<AtomicU32>,
 }
 
@@ -123,7 +123,11 @@ impl Notifier {
         #[cfg(windows)]
         {
             let be = be.clone();
-            if let Err(e) = rune::task::spawn("notify", move || post_toast(&be, notice)) {
+            let last_id = Arc::clone(&self.last_id);
+            let id = last_id.fetch_add(1, Ordering::Relaxed) + 1;
+            if let Err(e) = rune::task::spawn("notify", move || {
+                post_toast(&be, notice, || last_id.load(Ordering::Relaxed) == id)
+            }) {
                 log::warn!("could not spawn notification worker: {e}");
             }
         }
@@ -149,7 +153,7 @@ pub fn register() {
 }
 
 #[cfg(windows)]
-fn post_toast(be: &Backend, notice: TrackNotice) {
+fn post_toast(be: &Backend, notice: TrackNotice, is_latest: impl Fn() -> bool) {
     // One id for all songs: a new one takes the place of the last.
     let mut toast = rune_notify::Notification::new("track", notice.title).body(notice.body);
     if let Some(url) = &notice.art_url
@@ -157,7 +161,8 @@ fn post_toast(be: &Backend, notice: TrackNotice) {
     {
         toast = toast.avatar(rune_notify::NotificationImage::jpeg(cover));
     }
-    if !rune_notify::post(&toast) {
+    // Another song may have started while the cover loaded.
+    if is_latest() && !rune_notify::post(&toast) {
         log::debug!("Windows took no notification");
     }
 }

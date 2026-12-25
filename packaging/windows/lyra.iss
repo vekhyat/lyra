@@ -32,5 +32,9 @@ Source: "{#Source}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 Name: "{autoprograms}\Lyra"; Filename: "{app}\lyra.exe"; AppUserModelID: "dev.lyra.apple-music"
 Name: "{autodesktop}\Lyra"; Filename: "{app}\lyra.exe"; Tasks: desktopicon; AppUserModelID: "dev.lyra.apple-music"
 
+[Registry]
+; Lyra's name and icon for notifications, which it writes itself when it starts.
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\dev.lyra.apple-music"; Flags: dontcreatekey uninsdeletekey
+
 [Run]
 Filename: "{app}\lyra.exe"; Description: "{cm:LaunchProgram,Lyra}"; Flags: nowait postinstall skipifsilent

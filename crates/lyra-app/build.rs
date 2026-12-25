@@ -1,5 +1,6 @@
 /// Puts Lyra's icon and name into the Windows executable.
 fn main() {
+    println!("cargo::rerun-if-changed=build.rs");
     #[cfg(windows)]
     {
         let icon = "../../packaging/windows/lyra.ico";
