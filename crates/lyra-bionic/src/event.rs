@@ -232,9 +232,15 @@ impl Epoll {
         0
     }
 
-    /// Forgets a closed descriptor.
-    pub(crate) fn forget(&self, fd: i32) {
-        crate::lock(&self.watches).remove(&fd);
+    /// Forgets a closed descriptor, unless its number already belongs to a new one.
+    pub(crate) fn forget(&self, fd: i32, closed: &Arc<Descriptor>) {
+        let mut watches = crate::lock(&self.watches);
+        if watches
+            .get(&fd)
+            .is_some_and(|w| Arc::ptr_eq(&w.target, closed))
+        {
+            watches.remove(&fd);
+        }
     }
 
     /// Fills `out` with what is ready. How many, and when a timer fires next.
@@ -338,7 +344,7 @@ pub(crate) unsafe fn select(count: usize, sets: [*mut c_void; 3], timeout: Optio
     };
     let mut fds = Vec::new();
     for fd in 0..count {
-        let events = u32::from(bit(sets[0], fd)) * IN | u32::from(bit(sets[1], fd)) * OUT;
+        let events = (u32::from(bit(sets[0], fd)) * IN) | (u32::from(bit(sets[1], fd)) * OUT);
         if events != 0 || bit(sets[2], fd) {
             fds.push(PollFd {
                 fd: fd as i32,

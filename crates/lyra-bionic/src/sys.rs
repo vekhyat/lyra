@@ -210,7 +210,7 @@ fn close(fd: u64) -> i64 {
     };
     for s in open.iter().flatten() {
         if let Descriptor::Epoll(e) = &*s.target {
-            e.forget(fd as i32);
+            e.forget(fd as i32, &closed.target);
         }
     }
     drop(closed);
@@ -412,15 +412,19 @@ unsafe fn vectored(
     count: u64,
     mut f: impl FnMut(u64, u64) -> Result<i64, i64>,
 ) -> Result<i64, i64> {
+    if count == 0 {
+        return Ok(0);
+    }
     // SAFETY: `count` entries of address and length.
     let list = unsafe { std::slice::from_raw_parts(at as *const [u64; 2], count as usize) };
     let mut total = 0;
     for &[at, len] in list.iter().filter(|v| v[1] != 0) {
-        match f(at, len)? {
-            n if n < 0 => return Ok(if total > 0 { total } else { n }),
-            n => total += n,
+        let n = f(at, len).unwrap_or_else(|e| e);
+        if n < 0 {
+            return Ok(if total > 0 { total } else { n });
         }
-        if (total as u64) < len {
+        total += n;
+        if (n as u64) < len {
             break;
         }
     }
@@ -822,4 +826,45 @@ unsafe fn answer(number: u32, [a, b, c, d, e, f]: [u64; 6]) -> Result<i64, i64> 
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_vectored_call_stops_at_the_first_short_buffer() {
+        let list = [[1u64, 100], [2, 0], [3, 10], [4, 10]];
+        let run = |answers: &[i64]| {
+            let (mut answers, mut asked) = (answers.iter(), Vec::new());
+            // SAFETY: a list of 4 entries.
+            let n = unsafe {
+                vectored(list.as_ptr() as u64, 4, |at, _| {
+                    asked.push(at);
+                    Ok(*answers.next().unwrap())
+                })
+            };
+            (n, asked)
+        };
+        assert_eq!(run(&[100, 10, 10]), (Ok(120), vec![1, 3, 4]));
+        assert_eq!(run(&[100, 5]), (Ok(105), vec![1, 3]));
+        assert_eq!(run(&[100, -EAGAIN]), (Ok(100), vec![1, 3]));
+        assert_eq!(run(&[-EAGAIN]), (Ok(-EAGAIN), vec![1]));
+    }
+
+    #[test]
+    fn closing_a_descriptor_leaves_a_new_one_of_its_number_watched() {
+        let fd = opened(Descriptor::Null, 0);
+        let (old, new) = (Arc::new(Descriptor::Null), descriptor(fd as i32).unwrap());
+        let epoll = Epoll::default();
+        // SAFETY: two numbers.
+        let event = unsafe { std::mem::zeroed() };
+        let watched = |epoll: &Epoll| epoll.control(3, fd as i32, Some(event)) == 0;
+        assert_eq!(epoll.control(1, fd as i32, Some(event)), 0);
+        epoll.forget(fd as i32, &old);
+        assert!(watched(&epoll));
+        epoll.forget(fd as i32, &new);
+        assert!(!watched(&epoll));
+        close(fd as u64);
+    }
 }
