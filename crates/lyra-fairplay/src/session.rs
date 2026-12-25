@@ -282,13 +282,18 @@ mod tests {
         let t = TempDir::new("lock");
         let dir = t.0.join("files");
         let held = lock(&dir).unwrap();
-        let pid = fs::read_to_string(dir.join("session.lock")).unwrap();
-        assert_eq!(pid, format!("{}\n", std::process::id()));
+        // Nobody else can read a locked file on Windows, so the owner stays unknown there.
+        let owner = cfg!(unix).then(std::process::id);
+        #[cfg(unix)]
+        assert_eq!(
+            fs::read_to_string(dir.join("session.lock")).unwrap(),
+            format!("{}\n", std::process::id())
+        );
 
         // flock belongs to the open file description, so a second open conflicts in-process.
         match lock(&dir) {
-            Err(e @ Error::Busy { pid: Some(p) }) => {
-                assert_eq!(p, std::process::id());
+            Err(e @ Error::Busy { pid }) => {
+                assert_eq!(pid, owner);
                 assert!(e.to_string().contains("another Lyra process"), "{e}");
             }
             other => panic!("expected Busy, got {other:?}"),

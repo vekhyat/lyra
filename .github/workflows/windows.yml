@@ -36,6 +36,7 @@ jobs:
           sh scripts/fetch-fairplay-libs.sh --dest "$temp/lib64" --stubs "$temp/stubs"
       - run: cargo test -p lyra-fairplay --lib
       - name: Load them and start a session without an account
+        if: ${{ !cancelled() }}
         env:
           LYRA_SMOKE_LIB64: ${{ runner.temp }}\lib64
           RUST_LOG: debug
