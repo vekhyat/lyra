@@ -25,6 +25,23 @@ mod song_analysis;
 
 pub use song_analysis::{LOUDNESS_STEP, MusicalKey, SongAnalysis};
 
+/// Gives a finished file its name, in place of any file that has it.
+pub fn persist(file: tempfile::NamedTempFile, path: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(not(windows))]
+    file.persist(path).map_err(|e| e.error)?;
+    // There `persist` fails while anything has the old file open; the standard library's rename
+    // doesn't. `keep` takes off the mark of a temporary file.
+    #[cfg(windows)]
+    {
+        let kept = file.into_temp_path().keep().map_err(|e| e.error)?;
+        if let Err(e) = std::fs::rename(&kept, path) {
+            let _ = std::fs::remove_file(kept);
+            return Err(e);
+        }
+    }
+    Ok(())
+}
+
 /// Desktop entry basename, window class and themed icon name (packaging/lyra.desktop).
 pub const DESKTOP_ID: &str = "lyra";
 

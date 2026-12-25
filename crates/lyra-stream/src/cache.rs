@@ -132,8 +132,7 @@ fn atomic_write_inner(
     if sync {
         temp.as_file().sync_all()?;
     }
-    // Not `persist`: on Windows that fails while anything has the old file open.
-    fs::rename(temp.into_temp_path(), path)?;
+    lyra_core::persist(temp, path)?;
     if sync {
         crate::folder::sync(parent)?;
     }
@@ -612,6 +611,13 @@ mod tests {
         assert_eq!(seen, b"old");
         assert_eq!(fs::read(&path).unwrap(), b"new");
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            const FILE_ATTRIBUTE_TEMPORARY: u32 = 0x100;
+            let attributes = fs::metadata(&path).unwrap().file_attributes();
+            assert_eq!(attributes & FILE_ATTRIBUTE_TEMPORARY, 0);
+        }
     }
 
     #[test]

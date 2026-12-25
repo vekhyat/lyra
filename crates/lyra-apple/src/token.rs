@@ -342,9 +342,7 @@ fn write_cache_at(path: &Path, token: &str, exp: u64) -> std::io::Result<()> {
     use std::io::Write;
     tmp.write_all(&body)?;
     tmp.as_file().sync_all()?;
-    // Not `persist`: on Windows that fails while anything has the old file open.
-    std::fs::rename(tmp.into_temp_path(), path)?;
-    Ok(())
+    lyra_core::persist(tmp, path)
 }
 
 pub(crate) fn unix_now() -> u64 {

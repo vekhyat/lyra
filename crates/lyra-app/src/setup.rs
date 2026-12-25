@@ -502,7 +502,7 @@ fn fetch_one(
                         .as_file()
                         .set_permissions(fs::Permissions::from_mode(0o644));
                 }
-                if part.persist(&target).is_ok() {
+                if lyra_core::persist(part, &target).is_ok() {
                     return Ok(());
                 }
                 progress.done.fetch_sub(kept, Ordering::AcqRel);

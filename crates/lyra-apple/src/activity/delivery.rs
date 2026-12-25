@@ -99,9 +99,7 @@ impl Queue {
         }
         serde_json::to_writer(&mut tmp, self)?;
         tmp.as_file().sync_all()?;
-        // Not `persist`: on Windows that fails while anything has the old file open.
-        fs::rename(tmp.into_temp_path(), path)?;
-        Ok(())
+        lyra_core::persist(tmp, path)
     }
 
     fn configure(&mut self, owner: Option<[u8; 32]>) -> bool {

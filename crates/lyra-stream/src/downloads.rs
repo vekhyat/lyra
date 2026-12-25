@@ -207,8 +207,7 @@ fn atomic_write_private(
     }
     write(temp.as_file_mut())?;
     temp.as_file().sync_all()?;
-    // Not `persist`: on Windows that fails while anything has the old file open.
-    fs::rename(temp.into_temp_path(), path)?;
+    lyra_core::persist(temp, path)?;
     crate::folder::sync(parent)?;
     Ok(())
 }

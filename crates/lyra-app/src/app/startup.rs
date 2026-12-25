@@ -139,9 +139,8 @@ impl Ticket {
         }
         let sequence = self.sequence.lock().unwrap_or_else(|e| e.into_inner());
         if sequence.get(self.name) == Some(&self.id) {
-            // Not `persist`: on Windows that fails while anything has the old file open.
             let path = self.dir.join(format!("{}.json", self.name));
-            std::fs::rename(file.into_temp_path(), path)?;
+            lyra_core::persist(file, &path)?;
         }
         Ok(())
     }

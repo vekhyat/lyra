@@ -9,5 +9,6 @@ homepage.workspace = true
 
 [dependencies]
 serde = { workspace = true }
+tempfile = "3"
 thiserror = { workspace = true }
 ureq = { workspace = true }
