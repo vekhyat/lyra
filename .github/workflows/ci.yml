@@ -23,6 +23,8 @@ concurrency:
 jobs:
   lint:
     name: C format, shell syntax and linker binaries
+    # A release commit is pushed together with its tag, and release.yml checks the tag.
+    if: "github.ref != 'refs/heads/main' || !startsWith(github.event.head_commit.message, 'chore: release v')"
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -44,6 +46,7 @@ jobs:
 
   rust:
     name: Rust workspace
+    if: "github.ref != 'refs/heads/main' || !startsWith(github.event.head_commit.message, 'chore: release v')"
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -83,6 +86,7 @@ jobs:
   # these features rebuild most dependencies.
   app-no-default-features:
     name: App without default features
+    if: "github.ref != 'refs/heads/main' || !startsWith(github.event.head_commit.message, 'chore: release v')"
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
