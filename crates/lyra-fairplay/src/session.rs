@@ -2,8 +2,9 @@
 //! session-ready marker, the key store and the account's tokens.
 
 use crate::Error;
-use std::fs::{self, DirBuilder, File, OpenOptions, Permissions, TryLockError};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{Read, Write};
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -18,12 +19,34 @@ const LEGACY_ANDROID_ID: &str = "dc28071e981c439e";
 pub(crate) const SESSION_READY: &str = "session-ready";
 
 /// Creates `dir` (and parents) with private 0700 permissions, tightening an existing directory
-/// if its permissions were looser.
+/// if its permissions were looser. On Windows the user's profile folder is private already.
 pub(crate) fn mkdir_private(dir: &Path) -> std::io::Result<()> {
-    DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
-    let meta = fs::metadata(dir)?;
-    if (meta.permissions().mode() & 0o777) != 0o700 {
-        fs::set_permissions(dir, Permissions::from_mode(0o700))?;
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder.recursive(true).create(dir)?;
+    #[cfg(unix)]
+    if (fs::metadata(dir)?.permissions().mode() & 0o777) != 0o700 {
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+/// Options for a file only the user can read.
+fn private() -> OpenOptions {
+    #[allow(unused_mut)]
+    let mut options = OpenOptions::new();
+    #[cfg(unix)]
+    options.mode(0o600);
+    options
+}
+
+/// Tightens a file's permissions to 0600 if they were looser.
+#[cfg_attr(windows, allow(clippy::unnecessary_wraps))]
+fn keep_private(_file: &File) -> std::io::Result<()> {
+    #[cfg(unix)]
+    if (_file.metadata()?.permissions().mode() & 0o777) != 0o600 {
+        _file.set_permissions(fs::Permissions::from_mode(0o600))?;
     }
     Ok(())
 }
@@ -33,16 +56,13 @@ pub(crate) fn mkdir_private(dir: &Path) -> std::io::Result<()> {
 pub(crate) fn lock(dir: &Path) -> Result<File, Error> {
     mkdir_private(dir)?;
     let path = dir.join("session.lock");
-    let mut file = OpenOptions::new()
+    let mut file = private()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .mode(0o600)
         .open(&path)?;
-    if (file.metadata()?.permissions().mode() & 0o777) != 0o600 {
-        file.set_permissions(Permissions::from_mode(0o600))?;
-    }
+    keep_private(&file)?;
     match file.try_lock() {
         Ok(()) => {}
         Err(TryLockError::WouldBlock) => {
@@ -89,7 +109,7 @@ pub(crate) fn ensure_device_info(base_dir: &Path) -> Result<String, Error> {
         LEGACY_ANDROID_ID.to_owned()
     } else {
         let mut bytes = [0_u8; 8];
-        File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+        crate::random(&mut bytes)?;
         bytes.iter().map(|b| format!("{b:02x}")).collect()
     };
     mkdir_private(base_dir)?;
@@ -113,12 +133,7 @@ pub(crate) fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
     for _ in 0..64 {
         let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
         let candidate = dir.join(format!(".{base}.{pid}.{seq}.tmp"));
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&candidate)
-        {
+        match private().write(true).create_new(true).open(&candidate) {
             Ok(file) => {
                 created = Some((candidate, file));
                 break;
@@ -134,7 +149,7 @@ pub(crate) fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
         )
     })?;
     let written = (|| {
-        f.set_permissions(Permissions::from_mode(0o600))?;
+        keep_private(&f)?;
         f.write_all(data)?;
         f.sync_all()?;
         drop(f);
@@ -365,7 +380,8 @@ mod tests {
         let t = TempDir::new("kvs-preserve");
         let db = t.0.join("mpl_db");
         fs::create_dir_all(&db).unwrap();
-        fs::set_permissions(&db, Permissions::from_mode(0o755)).unwrap();
+        #[cfg(unix)]
+        fs::set_permissions(&db, fs::Permissions::from_mode(0o755)).unwrap();
         for name in [
             "kvs.sqlitedb",
             "kvs.sqlitedb-wal",
@@ -381,6 +397,7 @@ mod tests {
 
         // Offline / preserving startup leaves kvs.sqlitedb intact and tightens mpl_db to 0700.
         prepare_key_store(&t.0, true).unwrap();
+        #[cfg(unix)]
         assert_eq!(
             fs::metadata(&db).unwrap().permissions().mode() & 0o777,
             0o700
@@ -432,15 +449,16 @@ mod tests {
         assert_eq!(normalize_storefront("us"), "us");
     }
 
+    #[cfg(unix)]
     #[test]
     fn session_dir_and_files_enforce_0700_and_0600_modes() {
         let t = TempDir::new("perms");
         let dir = t.0.join("files");
         fs::create_dir_all(&dir).unwrap();
-        fs::set_permissions(&dir, Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
         let lock_path = dir.join("session.lock");
         fs::write(&lock_path, "").unwrap();
-        fs::set_permissions(&lock_path, Permissions::from_mode(0o644)).unwrap();
+        fs::set_permissions(&lock_path, fs::Permissions::from_mode(0o644)).unwrap();
 
         let held = lock(&dir).unwrap();
         assert_eq!(

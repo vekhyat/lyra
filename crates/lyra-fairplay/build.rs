@@ -1,4 +1,8 @@
 fn main() {
+    // guard.c is for signals, which Windows doesn't have: lyra-bionic has its own guard.
+    if std::env::var_os("CARGO_CFG_WINDOWS").is_some() {
+        return;
+    }
     println!("cargo::rerun-if-changed=src/android/guard.c");
     println!("cargo::rerun-if-changed=src/android/sret_aarch64.S");
     let mut build = cc::Build::new();

@@ -30,8 +30,13 @@ jobs:
       # They stay on this runner: no artifact, no cache.
       - name: FairPlay libraries
         run: |
-          mkdir -p "$RUNNER_TEMP/stubs"
-          touch "$RUNNER_TEMP"/stubs/{libandroid,libOpenSLES,libdl}.so
-          sh scripts/fetch-fairplay-libs.sh --dest "$RUNNER_TEMP/lib64" --stubs "$RUNNER_TEMP/stubs"
-      - name: Load them
-        run: cargo run -p lyra-bionic --example load -- "$RUNNER_TEMP/lib64"
+          temp=$(cygpath -u "$RUNNER_TEMP")
+          mkdir -p "$temp/stubs"
+          touch "$temp"/stubs/{libandroid,libOpenSLES,libdl}.so
+          sh scripts/fetch-fairplay-libs.sh --dest "$temp/lib64" --stubs "$temp/stubs"
+      - run: cargo test -p lyra-fairplay --lib
+      - name: Load them and start a session without an account
+        env:
+          LYRA_SMOKE_LIB64: ${{ runner.temp }}\lib64
+          RUST_LOG: debug
+        run: cargo test -p lyra-fairplay --lib load_resolve -- --ignored --nocapture

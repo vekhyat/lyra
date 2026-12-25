@@ -6,10 +6,35 @@
 //! take, and [`client`] runs the session: sign-in, the playback lease, tokens, key contexts
 //! and sample decryption. The `extern "C"` functions at the bottom fill [`crate::ffi::Api`].
 
+/// Declares a function Android code calls, or (`type fn(...)`) the type of a pointer to one of
+/// its functions. Android's C calling convention is Linux's, which on x86-64 is not what Windows
+/// means by `extern "C"`.
+#[cfg(target_arch = "x86_64")]
+macro_rules! android_fn {
+    ($($t:tt)*) => { android_fn_with! { "sysv64" $($t)* } };
+}
+#[cfg(not(target_arch = "x86_64"))]
+macro_rules! android_fn {
+    ($($t:tt)*) => { android_fn_with! { "C" $($t)* } };
+}
+macro_rules! android_fn_with {
+    ($abi:literal type fn($($arg:ty),* $(,)?) $(-> $ret:ty)?) => {
+        unsafe extern $abi fn($($arg),*) $(-> $ret)?
+    };
+    (
+        $abi:literal $(#[$meta:meta])* $vis:vis
+        fn $name:ident($($arg:ident: $t:ty),* $(,)?) $(-> $ret:ty)? $body:block
+    ) => {
+        $(#[$meta])*
+        $vis unsafe extern $abi fn $name($($arg: $t),*) $(-> $ret)? $body
+    };
+}
+
 mod abi;
 mod apple;
 mod client;
 mod dns;
+#[cfg_attr(windows, path = "loader_windows.rs")]
 mod loader;
 mod recovery;
 
@@ -18,26 +43,31 @@ use crate::lock;
 use apple::Apple;
 use client::Client;
 use loader::Android;
-use std::ffi::{CStr, CString, OsStr, c_char, c_int, c_uint, c_ulong, c_void};
-use std::os::unix::ffi::OsStrExt;
-use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
-use std::path::Path;
+use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_void};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+#[cfg(windows)]
+pub(crate) use lyra_bionic::guarded;
+
+#[cfg(unix)]
 unsafe extern "C" {
     /// guard.c: calls `body(ctx)`; 0 when it returned, 1 when Apple's code aborted in it.
     fn lyra_guarded_call(body: unsafe extern "C" fn(*mut c_void), ctx: *mut c_void) -> c_int;
 }
 
 /// Apple's code aborted (an uncaught C++ exception) inside a guarded call.
+#[cfg(unix)]
 #[derive(Debug)]
 pub struct Aborted;
 
 /// Runs `f`, returning [`Aborted`] instead of ending the process when Apple's code aborts in
 /// it. `f` must hold nothing that needs dropping across its calls into Apple's code: an abort
 /// skips the rest of it without unwinding.
+#[cfg(unix)]
 pub(crate) fn guarded<R, F: FnOnce() -> R>(f: F) -> Result<R, Aborted> {
     type State<F, R> = (Option<F>, Option<std::thread::Result<R>>);
 
@@ -54,7 +84,7 @@ pub(crate) fn guarded<R, F: FnOnce() -> R>(f: F) -> Result<R, Aborted> {
     let aborted = unsafe { lyra_guarded_call(body::<R, F>, (&raw mut state).cast()) } != 0;
     match state.1 {
         Some(Ok(r)) if !aborted => Ok(r),
-        Some(Err(panic)) => resume_unwind(panic),
+        Some(Err(panic)) => std::panic::resume_unwind(panic),
         _ => Err(Aborted),
     }
 }
@@ -157,8 +187,13 @@ unsafe fn borrow<'a>(s: *const c_char) -> Option<&'a CStr> {
     (!s.is_null()).then(|| unsafe { CStr::from_ptr(s) })
 }
 
-fn path(s: &CStr) -> &Path {
-    Path::new(OsStr::from_bytes(s.to_bytes()))
+/// The path [`crate::path_cstring`] made `s` from.
+fn path(s: &CStr) -> PathBuf {
+    #[cfg(unix)]
+    let path = std::os::unix::ffi::OsStrExt::from_bytes(s.to_bytes());
+    #[cfg(windows)]
+    let path: &str = &s.to_string_lossy();
+    PathBuf::from(<_ as AsRef<std::ffi::OsStr>>::as_ref(path))
 }
 
 /// The table `lib.rs` calls through: the same seam the tests fill with mocks.
@@ -209,7 +244,7 @@ unsafe extern "C" fn hybris_backend_init(
         if LOADED.get().is_some() {
             return 0;
         }
-        let loaded = Android::load(path(core), path(linker), path(lib64)).and_then(|android| {
+        let loaded = Android::load(&path(core), &path(linker), &path(lib64)).and_then(|android| {
             let apple = Apple::resolve(&android)?;
             Ok((android, &*Box::leak(Box::new(apple))))
         });
@@ -265,7 +300,7 @@ unsafe extern "C" fn hybris_fairplay_init(
         let device_info = device_info.map(CStr::to_string_lossy).unwrap_or_default();
         let offline_only = OFFLINE_ONLY.load(Ordering::Acquire);
         let config = client::Config {
-            base_dir: path(base_dir),
+            base_dir: &path(base_dir),
             device_info: &device_info,
             offline_only,
         };
@@ -364,7 +399,7 @@ unsafe extern "C" fn hybris_backend_decrypt(
 }
 
 /// The HLS playlist URL for track `adam`, or NULL. Free with `hybris_free_string`.
-unsafe extern "C" fn hybris_get_m3u8(adam: c_ulong) -> *mut c_char {
+unsafe extern "C" fn hybris_get_m3u8(adam: u64) -> *mut c_char {
     boundary("playlist", ptr::null_mut(), || {
         client()
             .and_then(|c| c.playlist(adam))
@@ -383,12 +418,15 @@ unsafe extern "C" fn hybris_free_string(s: *mut c_char) {
 #[cfg(test)]
 mod live_load_tests {
     use super::*;
+    use std::path::Path;
 
     #[test]
     #[ignore = "loads real FairPlay libraries from LYRA_SMOKE_CORE / LYRA_SMOKE_LINKER / LYRA_SMOKE_LIB64"]
     fn load_resolve_and_init_context() {
-        let core = std::env::var("LYRA_SMOKE_CORE").expect("LYRA_SMOKE_CORE");
-        let linker = std::env::var("LYRA_SMOKE_LINKER").expect("LYRA_SMOKE_LINKER");
+        let _ = env_logger::try_init();
+        // The two parts of libhybris, which Windows has no use for.
+        let core = std::env::var("LYRA_SMOKE_CORE").unwrap_or_default();
+        let linker = std::env::var("LYRA_SMOKE_LINKER").unwrap_or_default();
         let lib64 = std::env::var("LYRA_SMOKE_LIB64").expect("LYRA_SMOKE_LIB64");
         let tmp = crate::tests::TempDir::new("arm64-smoke");
 
@@ -396,6 +434,16 @@ mod live_load_tests {
             .expect("Android::load");
         let apple: &'static Apple =
             Box::leak(Box::new(Apple::resolve(&android).expect("Apple::resolve")));
+
+        // A C++ exception nobody catches aborts, and has to end the call and not the process.
+        let new = android.symbol(c"_Znwm").expect("operator new");
+        // SAFETY: operator new, which throws when it is asked for more memory than there is.
+        let thrown = guarded(|| unsafe {
+            std::mem::transmute::<*mut c_void, android_fn!(type fn(usize) -> *mut c_void)>(new)(
+                usize::MAX,
+            )
+        });
+        assert!(thrown.is_err());
 
         let cfg = client::Config {
             base_dir: &tmp.0,

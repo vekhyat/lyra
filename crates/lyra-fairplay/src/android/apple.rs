@@ -4,7 +4,7 @@
 
 use super::abi::{ErrorCode, SharedPtr, StdFunction, StdString, StdVector};
 use super::loader::Android;
-use std::ffi::{CStr, c_char, c_int, c_long, c_uint, c_ulong, c_void};
+use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
 
 type P = *mut c_void;
 type Str = *const StdString<'static>;
@@ -12,14 +12,14 @@ type Sp = *const SharedPtr;
 
 /// `void (*)(long, shared_ptr<ProtocolDialog>, shared_ptr<...ResponseHandler>)`: the
 /// shared pointers arrive by pointer (non-trivial by-value arguments).
-pub type DialogHandler = unsafe extern "C" fn(i64, *mut SharedPtr, *mut SharedPtr);
+pub type DialogHandler = android_fn!(type fn(i64, *mut SharedPtr, *mut SharedPtr));
 /// `void (*)(shared_ptr<CredentialsRequest>, shared_ptr<...ResponseHandler>)`.
-pub type CredentialsHandler = unsafe extern "C" fn(*mut SharedPtr, *mut SharedPtr);
+pub type CredentialsHandler = android_fn!(type fn(*mut SharedPtr, *mut SharedPtr));
 
 macro_rules! apple {
     ($( $name:ident = $sym:literal : fn($($arg:ty),*) $(-> $ret:ty)?; )*) => {
         pub struct Apple {
-            $( pub $name: unsafe extern "C" fn($($arg),*) $(-> $ret)?, )*
+            $( pub $name: android_fn!(type fn($($arg),*) $(-> $ret)?), )*
             /// `__shared_ptr_emplace<T>` vtables, for objects built here.
             pub config_block: *const c_void,
             pub dialog_response_block: *const c_void,
@@ -34,7 +34,7 @@ macro_rules! apple {
                         // SAFETY: the symbol is the function named by its mangled name, whose
                         // parameters are the ones declared here.
                         $name: unsafe {
-                            std::mem::transmute::<*mut c_void, unsafe extern "C" fn($($arg),*) $(-> $ret)?>(
+                            std::mem::transmute::<*mut c_void, android_fn!(type fn($($arg),*) $(-> $ret)?)>(
                                 android.symbol(CStr::from_bytes_with_nul(concat!($sym, "\0").as_bytes()).expect("NUL-terminated"))?,
                             )
                         },
@@ -105,7 +105,7 @@ apple! {
     // ── Account tokens ──────────────────────────────────────────────────────
     http_message_new = "_ZN13mediaplatform11HTTPMessageC2ENSt6__ndk112basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEES7_": fn(P, *mut StdString<'static>, *mut StdString<'static>);
     http_message_header = "_ZN13mediaplatform11HTTPMessage9setHeaderERKNSt6__ndk112basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEES9_": fn(P, Str, Str);
-    http_message_body = "_ZN13mediaplatform11HTTPMessage11setBodyDataEPcm": fn(P, *mut c_char, c_ulong);
+    http_message_body = "_ZN13mediaplatform11HTTPMessage11setBodyDataEPcm": fn(P, *mut c_char, u64);
     url_request_new = "_ZN17storeservicescore10URLRequestC2ERKNSt6__ndk110shared_ptrIN13mediaplatform11HTTPMessageEEERKNS2_INS_14RequestContextEEE": fn(P, Sp, Sp);
     url_request_parameter = "_ZN17storeservicescore10URLRequest19setRequestParameterERKNSt6__ndk112basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEES9_": fn(P, Str, Str);
     url_request_run = "_ZN17storeservicescore10URLRequest3runEv": fn(P);
@@ -117,7 +117,7 @@ apple! {
     lease_new = "_ZN22SVPlaybackLeaseManagerC2ERKNSt6__ndk18functionIFvRKiEEERKNS1_IFvRKNS0_10shared_ptrIN17storeservicescore19StoreErrorConditionEEEEEE": fn(P, *const StdFunction, *const StdFunction);
     lease_refresh_automatically = "_ZN22SVPlaybackLeaseManager25refreshLeaseAutomaticallyERKb": fn(P, *const u8);
     lease_request = "_ZN22SVPlaybackLeaseManager12requestLeaseERKb": fn(P, *const u8);
-    lease_request_asset = "_ZN22SVPlaybackLeaseManager12requestAssetERKmRKNSt6__ndk16vectorINS2_12basic_stringIcNS2_11char_traitsIcEENS2_9allocatorIcEEEENS7_IS9_EEEERKb": fn(*mut SharedPtr, P, *const c_ulong, *const StdVector, *const u8);
+    lease_request_asset = "_ZN22SVPlaybackLeaseManager12requestAssetERKmRKNSt6__ndk16vectorINS2_12basic_stringIcNS2_11char_traitsIcEENS2_9allocatorIcEEEENS7_IS9_EEEERKb": fn(*mut SharedPtr, P, *const u64, *const StdVector, *const u8);
     asset_response_valid = "_ZNK23SVPlaybackAssetResponse13hasValidAssetEv": fn(P) -> u8;
     asset_response_asset = "_ZNK23SVPlaybackAssetResponse13playbackAssetEv": fn(P) -> Sp;
     playback_asset_url = "_ZNK17storeservicescore13PlaybackAsset9URLStringEv": fn(*mut StdString<'static>, P);
@@ -144,7 +144,7 @@ apple! {
     key_is_offline = "_ZNK14SVFootHillPKey12isOfflineKeyEv": fn(P) -> u8;
     foothill_decrypt_context = "_ZN21SVFootHillSessionCtrl14decryptContextERKNSt6__ndk112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEERKN11SVDecryptor15SVDecryptorTypeERKb": fn(*mut SharedPtr, P, P, *const c_int, *const u8);
     context_kd = "_ZNK18SVFootHillPContext9kdContextEv": fn(P) -> *const P;
-    decrypt_sample = "NfcRKVnxuKZy04KWbdFu71Ou": fn(P, u32, *mut u8, *mut u8, usize) -> c_long;
+    decrypt_sample = "NfcRKVnxuKZy04KWbdFu71Ou": fn(P, u32, *mut u8, *mut u8, usize) -> i64;
 }
 
 // SAFETY: function pointers and vtable addresses in libraries that stay loaded.
@@ -374,7 +374,7 @@ impl Apple {
         &self,
         out: *mut SharedPtr,
         this: P,
-        adam: *const c_ulong,
+        adam: *const u64,
         flavors: *const StdVector,
         offline: *const u8,
     ) {

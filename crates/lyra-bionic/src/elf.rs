@@ -100,7 +100,7 @@ pub type Hooks<'a> = &'a [(&'a CStr, *const c_void)];
 ///
 /// # Safety
 /// The files are x86-64 Android libraries whose code may run in this process, and each hook has
-/// the signature of the function it replaces.
+/// the signature of the function it replaces. `getaddrinfo` and `freeaddrinfo` must be among them.
 pub unsafe fn load(
     dir: &Path,
     roots: &[&str],

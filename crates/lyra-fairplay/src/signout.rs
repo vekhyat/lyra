@@ -2,7 +2,7 @@
 //! the account (or device) files removed, then the consumed requests removed and the
 //! directory synced. A request left behind by a crash is completed before the next session.
 
-use std::fs::{self, File};
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -220,8 +220,15 @@ fn write_durable(path: &Path, data: &[u8]) -> io::Result<()> {
     sync_dir(path.parent().unwrap_or(Path::new(".")))
 }
 
+#[cfg(unix)]
 fn sync_dir(dir: &Path) -> io::Result<()> {
-    File::open(dir)?.sync_all()
+    fs::File::open(dir)?.sync_all()
+}
+
+/// NTFS keeps a journal of names, and has no way to flush a directory.
+#[cfg(windows)]
+fn sync_dir(_dir: &Path) -> io::Result<()> {
+    Ok(())
 }
 
 #[cfg(test)]
@@ -302,6 +309,8 @@ mod tests {
             "IC-Info.sids",
             "fsi.pdat",
             "unrelated.txt",
+            // Windows takes this for the name above, which is gone.
+            #[cfg(unix)]
             "33f633bf6ac7d676168b84c3594a7941af2bec09",
         ];
         for f in kept {

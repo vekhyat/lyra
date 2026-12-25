@@ -29,6 +29,7 @@ categories = ["multimedia::audio"]
 lyra-core = { path = "crates/lyra-core" }
 lyra-apple = { path = "crates/lyra-apple" }
 lyra-stream = { path = "crates/lyra-stream" }
+lyra-bionic = { path = "crates/lyra-bionic" }
 lyra-fairplay = { path = "crates/lyra-fairplay" }
 lyra-audio = { path = "crates/lyra-audio" }
 lyra-player = { path = "crates/lyra-player" }

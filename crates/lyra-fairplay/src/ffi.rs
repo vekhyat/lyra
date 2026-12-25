@@ -1,6 +1,6 @@
 //! The C-shaped API the session runs behind: [`crate::android`] fills it, tests mock it.
 
-use std::ffi::{c_char, c_int, c_uint, c_ulong, c_void};
+use std::ffi::{c_char, c_int, c_uint, c_void};
 
 pub type AuthCallback = unsafe extern "C" fn(*const c_char, *mut c_char, c_int, *mut c_void);
 pub type StateCallback = unsafe extern "C" fn(*const c_char, *mut c_void);
@@ -44,7 +44,7 @@ pub struct Api {
         unsafe extern "C" fn(*const c_char, *const c_char, *mut c_uint) -> *mut c_void,
     pub hybris_backend_decrypt: unsafe extern "C" fn(*mut c_void, c_uint, *mut u8, u32) -> c_int,
     pub hybris_save_key: unsafe extern "C" fn(*const c_char, *const c_char) -> u64,
-    pub hybris_get_m3u8: Option<unsafe extern "C" fn(c_ulong) -> *mut c_char>,
+    pub hybris_get_m3u8: Option<unsafe extern "C" fn(u64) -> *mut c_char>,
     pub hybris_free_string: Option<unsafe extern "C" fn(*mut c_char)>,
 }
 

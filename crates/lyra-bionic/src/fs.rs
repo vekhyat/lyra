@@ -62,7 +62,8 @@ pub(crate) fn result(r: io::Result<i64>) -> i64 {
     r.unwrap_or_else(|e| -e.raw_os_error().map_or(EIO, |c| errno(c as u32)))
 }
 
-pub(crate) fn random(buf: &mut [u8]) {
+/// Fills `buf` with random bytes from Windows.
+pub fn random(buf: &mut [u8]) {
     // SAFETY: a buffer of the length given.
     let status = unsafe {
         BCryptGenRandom(

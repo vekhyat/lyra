@@ -41,8 +41,6 @@ pub(crate) fn table() -> HashMap<CString, usize> {
         c"__system_property_get" => property,
         c"__memchr_chk" => memchr_chk,
 
-        c"getaddrinfo" => net::getaddrinfo,
-        c"freeaddrinfo" => net::freeaddrinfo,
         c"gethostbyname" => net::gethostbyname,
 
         c"dlopen" => dlopen,

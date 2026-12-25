@@ -2,7 +2,7 @@
 
 use crate::event::{ERR, HUP, IN, OUT};
 use crate::fs::{EAGAIN, EINVAL, EIO};
-use std::ffi::{CStr, c_char, c_int, c_void};
+use std::ffi::{CStr, c_char, c_void};
 use std::ptr;
 use std::sync::Once;
 use windows_sys::Win32::Networking::WinSock as ws;
@@ -446,102 +446,8 @@ pub(crate) fn pair() -> std::io::Result<(Socket, Socket)> {
     Ok((adopt(one), adopt(other)))
 }
 
-/// Bionic's `struct addrinfo`.
-#[repr(C)]
-pub(crate) struct AddrInfo {
-    flags: c_int,
-    family: c_int,
-    socktype: c_int,
-    protocol: c_int,
-    addrlen: u32,
-    canonname: *mut c_char,
-    addr: *mut c_void,
-    next: *mut AddrInfo,
-}
-
-/// `getaddrinfo` through Windows. The flags both know have the same values.
-pub(crate) unsafe extern "sysv64" fn getaddrinfo(
-    node: *const c_char,
-    service: *const c_char,
-    hints: *const AddrInfo,
-    out: *mut *mut AddrInfo,
-) -> c_int {
-    const EAI_AGAIN: c_int = 2;
-    const EAI_MEMORY: c_int = 6;
-    const EAI_NONAME: c_int = 8;
-    start();
-    // SAFETY: the caller's strings and hints; each list node read is one Windows returned.
-    unsafe {
-        let mut want: ws::ADDRINFOA = std::mem::zeroed();
-        if let Some(h) = hints.as_ref() {
-            want.ai_flags = h.flags & 0xf;
-            want.ai_family = match h.family as u16 {
-                AF_INET6 => ws::AF_INET6.into(),
-                f => f.into(),
-            };
-            want.ai_socktype = h.socktype;
-            want.ai_protocol = h.protocol;
-        }
-        let mut list = ptr::null_mut();
-        match ws::getaddrinfo(node.cast(), service.cast(), &want, &mut list) {
-            0 => {}
-            ws::WSATRY_AGAIN => return EAI_AGAIN,
-            _ => return EAI_NONAME,
-        }
-        let mut last = out;
-        *out = ptr::null_mut();
-        let mut at = list;
-        while let Some(ai) = at.as_ref() {
-            at = ai.ai_next;
-            let len = ai.ai_addrlen;
-            let head = size_of::<AddrInfo>();
-            let block = crate::calloc(1, head + 128).cast::<AddrInfo>();
-            if block.is_null() {
-                ws::freeaddrinfo(list);
-                return EAI_MEMORY;
-            }
-            let addr = block.cast::<u8>().add(head);
-            let mut bytes = [0; 128];
-            ptr::copy_nonoverlapping(ai.ai_addr.cast::<u8>(), bytes.as_mut_ptr(), len.min(128));
-            let mut room = 128;
-            from_windows(bytes, len as i32, addr.cast(), &mut room);
-            block.write(AddrInfo {
-                flags: 0,
-                family: if ai.ai_family == i32::from(ws::AF_INET6) {
-                    AF_INET6.into()
-                } else {
-                    ai.ai_family
-                },
-                socktype: ai.ai_socktype,
-                protocol: ai.ai_protocol,
-                addrlen: len as u32,
-                canonname: ptr::null_mut(),
-                addr: addr.cast(),
-                next: ptr::null_mut(),
-            });
-            *last = block;
-            last = &raw mut (*block).next;
-        }
-        ws::freeaddrinfo(list);
-        if (*out).is_null() {
-            return EAI_NONAME;
-        }
-    }
-    0
-}
-
-pub(crate) unsafe extern "sysv64" fn freeaddrinfo(mut at: *mut AddrInfo) {
-    while !at.is_null() {
-        // SAFETY: a node `getaddrinfo` made, freed once.
-        unsafe {
-            let next = (*at).next;
-            crate::free(at.cast());
-            at = next;
-        }
-    }
-}
-
-/// `gethostbyname` has no caller that matters: name lookups go through [`getaddrinfo`].
+/// `gethostbyname` has no caller that matters: name lookups go through
+/// `getaddrinfo`, which the caller of [`crate::load`] provides.
 pub(crate) unsafe extern "sysv64" fn gethostbyname(name: *const c_char) -> *mut c_void {
     // SAFETY: a NUL-terminated name.
     log::debug!("gethostbyname({:?})", unsafe { CStr::from_ptr(name) });

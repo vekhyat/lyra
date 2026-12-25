@@ -24,7 +24,7 @@ pub(crate) struct Roots {
     pub exe_dir: Option<PathBuf>,
     /// Default install directory, ~/.local/lib/lyra.
     pub install_dir: Option<PathBuf>,
-    /// User config directory ($XDG_CONFIG_HOME or ~/.config).
+    /// User config directory ($XDG_CONFIG_HOME or ~/.config, %APPDATA% on Windows).
     pub config_dir: Option<PathBuf>,
     /// Working directory, for the repo layout (android/, dist/lyra/).
     pub cwd: Option<PathBuf>,
@@ -32,14 +32,18 @@ pub(crate) struct Roots {
 
 impl Roots {
     fn from_env() -> Roots {
-        let home = env::var_os("HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute());
+        let folder = |name| {
+            env::var_os(name)
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+        };
+        let home = folder("HOME");
         // $XDG_CONFIG_HOME when absolute, else ~/.config (the XDG rule).
-        let config_dir = env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .or_else(|| home.as_ref().map(|h| h.join(".config")));
+        #[cfg(unix)]
+        let config_dir =
+            folder("XDG_CONFIG_HOME").or_else(|| home.as_ref().map(|h| h.join(".config")));
+        #[cfg(windows)]
+        let config_dir = folder("APPDATA");
         Roots {
             exe_dir: env::current_exe()
                 .ok()
@@ -76,7 +80,10 @@ impl Paths {
             lib_dirs.push(cwd.join("android"));
             lib_dirs.push(cwd.join("dist").join("lyra"));
         }
-        let drm_dir = lib_dirs.into_iter().find(|d| d.join(LIBRARY).is_file())?;
+        // On Windows the Android linker is part of Lyra (lyra-bionic), so there is no file to find.
+        let drm_dir = lib_dirs
+            .into_iter()
+            .find(|d| cfg!(windows) || d.join(LIBRARY).is_file())?;
 
         // The session lives in ~/.config/lyra/fairplay/files; a checkout without one uses
         // files/ next to the library. On a fresh install before the first sign-in, files/ may
@@ -140,6 +147,7 @@ mod tests {
         fs::write(path, b"").unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn installed_layout() {
         let t = TempDir::new("paths-installed");
@@ -208,6 +216,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn fallbacks_when_linker_and_lib64_are_missing() {
         let t = TempDir::new("paths-fallback");
@@ -223,6 +232,7 @@ mod tests {
         assert_eq!(paths.lib64_dir, dist.join("rootfs/system/lib64"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn none_without_library_or_session_dir() {
         let t = TempDir::new("paths-none");

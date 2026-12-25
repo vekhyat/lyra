@@ -5,7 +5,7 @@ use crate::signin::{Login, Secret};
 use crate::tests::{TempDir, serial};
 use crate::{Ask, FairPlay, FfiLock, Paths, SIGNING_IN, ffi};
 use lyra_stream::SampleDecryptor;
-use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_ulong, c_void};
+use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_void};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::thread;
@@ -217,7 +217,7 @@ extern "C" fn decrypt(_: *mut c_void, _: c_uint, _: *mut u8, _: u32) -> c_int {
     })
 }
 
-extern "C" fn get_m3u8(id: c_ulong) -> *mut c_char {
+extern "C" fn get_m3u8(id: u64) -> *mut c_char {
     ordinary(|| {
         CString::new(format!("https://example.invalid/{id}.m3u8"))
             .unwrap()
@@ -248,7 +248,7 @@ fn mock_fairplay_with_options(
         hybris_open_kd_ctx_from_uri: open_kd_ctx,
         hybris_backend_decrypt: decrypt,
         hybris_save_key: save_key,
-        hybris_get_m3u8: Some(get_m3u8 as unsafe extern "C" fn(c_ulong) -> *mut c_char),
+        hybris_get_m3u8: Some(get_m3u8 as unsafe extern "C" fn(u64) -> *mut c_char),
         hybris_free_string: Some(free_string as unsafe extern "C" fn(*mut c_char)),
     }));
     FairPlay::new_session_with_options(

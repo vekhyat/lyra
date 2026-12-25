@@ -1,10 +1,16 @@
 //! The C++ objects Apple's libraries take and return, laid out as Android's libc++
-//! (`std::__ndk1`, x86-64) lays them out. Apple's functions are called with the SysV ABI,
-//! which is `extern "C"` on Linux x86-64.
+//! (`std::__ndk1`, x86-64) lays them out. `android_fn` declares functions with their calling
+//! convention.
 
 use std::ffi::{CStr, c_int, c_void};
 use std::marker::PhantomData;
 use std::ptr;
+
+/// The allocator Apple's code uses: each side may free what the other allocated.
+#[cfg(unix)]
+pub use libc::{calloc, free, malloc};
+#[cfg(windows)]
+pub use lyra_bionic::{calloc, free, malloc};
 
 /// `std::shared_ptr<T>`: the object, then its control block.
 #[repr(C)]
@@ -123,7 +129,7 @@ impl<'a> StdString<'a> {
         let alloc = bytes.len().checked_add(1).expect("string too large");
         // SAFETY: a fresh allocation of len + 1 bytes, filled before use; ownership passes to
         // the callee.
-        let buf = unsafe { libc::malloc(alloc) }.cast::<u8>();
+        let buf = unsafe { malloc(alloc) }.cast::<u8>();
         assert!(!buf.is_null(), "out of memory");
         // SAFETY: `buf` holds len + 1 bytes.
         unsafe {
@@ -201,16 +207,16 @@ pub unsafe fn read_string(s: *const StdString<'_>) -> String {
 /// calls it: through the object's first word.
 #[repr(C)]
 pub struct CallableVTable {
-    pub destructor: unsafe extern "C" fn(*mut Callable),
-    pub deleting_destructor: unsafe extern "C" fn(*mut Callable),
-    pub clone: unsafe extern "C" fn(*const Callable) -> *mut Callable,
-    pub clone_into: unsafe extern "C" fn(*const Callable, *mut Callable),
-    pub destroy: unsafe extern "C" fn(*mut Callable),
-    pub destroy_deallocate: unsafe extern "C" fn(*mut Callable),
+    pub destructor: android_fn!(type fn(*mut Callable)),
+    pub deleting_destructor: android_fn!(type fn(*mut Callable)),
+    pub clone: android_fn!(type fn(*const Callable) -> *mut Callable),
+    pub clone_into: android_fn!(type fn(*const Callable, *mut Callable)),
+    pub destroy: android_fn!(type fn(*mut Callable)),
+    pub destroy_deallocate: android_fn!(type fn(*mut Callable)),
     /// `operator()`: `this`, then each argument by reference.
     pub invoke: *const c_void,
-    pub target: unsafe extern "C" fn(*const Callable, *const c_void) -> *const c_void,
-    pub target_type: unsafe extern "C" fn(*const Callable) -> *const c_void,
+    pub target: android_fn!(type fn(*const Callable, *const c_void) -> *const c_void),
+    pub target_type: android_fn!(type fn(*const Callable) -> *const c_void),
 }
 
 // SAFETY: a table of function pointers, never written after construction.
@@ -242,29 +248,41 @@ impl StdFunction {
     }
 }
 
-unsafe extern "C" fn callable_noop(_: *mut Callable) {}
-
-unsafe extern "C" fn callable_free(this: *mut Callable) {
-    // SAFETY: every Callable not inside a buffer came from Box::new in `leaked` or `clone`.
-    drop(unsafe { Box::from_raw(this) });
+android_fn! {
+    fn callable_noop(_this: *mut Callable) {}
 }
 
-unsafe extern "C" fn callable_clone(this: *const Callable) -> *mut Callable {
-    // SAFETY: `this` is a live Callable.
-    Box::into_raw(Box::new(unsafe { *this }))
+android_fn! {
+    fn callable_free(this: *mut Callable) {
+        // SAFETY: every Callable not inside a buffer came from Box::new in `leaked` or `clone`.
+        drop(unsafe { Box::from_raw(this) });
+    }
 }
 
-unsafe extern "C" fn callable_clone_into(this: *const Callable, dest: *mut Callable) {
-    // SAFETY: `dest` is a function's 32-byte buffer, big and aligned enough for a Callable.
-    unsafe { dest.write(*this) }
+android_fn! {
+    fn callable_clone(this: *const Callable) -> *mut Callable {
+        // SAFETY: `this` is a live Callable.
+        Box::into_raw(Box::new(unsafe { *this }))
+    }
 }
 
-unsafe extern "C" fn callable_no_target(_: *const Callable, _: *const c_void) -> *const c_void {
-    ptr::null()
+android_fn! {
+    fn callable_clone_into(this: *const Callable, dest: *mut Callable) {
+        // SAFETY: `dest` is a function's 32-byte buffer, big and aligned enough for a Callable.
+        unsafe { dest.write(*this) }
+    }
 }
 
-unsafe extern "C" fn callable_no_type(_: *const Callable) -> *const c_void {
-    ptr::null()
+android_fn! {
+    fn callable_no_target(_this: *const Callable, _kind: *const c_void) -> *const c_void {
+        ptr::null()
+    }
+}
+
+android_fn! {
+    fn callable_no_type(_this: *const Callable) -> *const c_void {
+        ptr::null()
+    }
 }
 
 impl CallableVTable {
@@ -299,7 +317,7 @@ pub unsafe fn emplace(vtable: *const c_void, size: usize, offset: usize) -> Shar
         "invalid emplace layout"
     );
     // SAFETY: a zeroed allocation of `size` bytes.
-    let block = unsafe { libc::calloc(1, size) }.cast::<u8>();
+    let block = unsafe { calloc(1, size) }.cast::<u8>();
     assert!(!block.is_null(), "out of memory");
     // SAFETY: the symbol is the vtable's start (offset to top, type info); objects point two
     // words in. The block is at least one word long.
@@ -376,7 +394,7 @@ mod tests {
 
     #[test]
     fn a_cloned_callable_keeps_its_vtable() {
-        unsafe extern "C" fn invoke(_: *mut Callable) {}
+        android_fn! { fn invoke(_this: *mut Callable) {} }
         static VT: CallableVTable = CallableVTable::new(invoke as *const c_void);
         let f = StdFunction::leaked(&VT);
         // SAFETY: the callable is live; clone and destroy_deallocate pair up.

@@ -44,16 +44,22 @@ pub(crate) extern "sysv64" fn memalign(align: usize, size: usize) -> *mut c_void
 }
 
 /// `malloc` as Android code sees it: memory from it may go to [`free`] there and here.
-pub extern "sysv64" fn malloc(size: usize) -> *mut c_void {
+///
+/// # Safety
+/// None is needed; unsafe like the C function it is.
+pub unsafe extern "sysv64" fn malloc(size: usize) -> *mut c_void {
     memalign(16, size)
 }
 
 /// `calloc` as Android code sees it.
-pub extern "sysv64" fn calloc(count: usize, size: usize) -> *mut c_void {
+///
+/// # Safety
+/// None is needed; unsafe like the C function it is.
+pub unsafe extern "sysv64" fn calloc(count: usize, size: usize) -> *mut c_void {
     let Some(size) = count.checked_mul(size) else {
         return ptr::null_mut();
     };
-    let at = malloc(size);
+    let at = memalign(16, size);
     if !at.is_null() {
         // SAFETY: a block of `size` bytes.
         unsafe { ptr::write_bytes(at.cast::<u8>(), 0, size) };

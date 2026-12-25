@@ -2,7 +2,8 @@
 //! playback lease, account tokens, key contexts and device playlists.
 
 use super::abi::{
-    Callable, CallableVTable, SharedPtr, StdFunction, StdString, StdVector, emplace, read_string,
+    Callable, CallableVTable, SharedPtr, StdFunction, StdString, StdVector, calloc, emplace,
+    read_string,
 };
 use super::apple::Apple;
 use super::{guarded, recovery};
@@ -10,9 +11,8 @@ use crate::session::{OFFLINE_KEYS, keep_offline_key};
 use crate::{PREFETCH_KEY, lock};
 use lyra_stream::hls::FILE_KEY;
 use std::collections::HashMap;
-use std::ffi::{CStr, CString, c_char, c_int, c_long, c_uint, c_ulong, c_void};
+use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_void};
 use std::fs;
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering};
@@ -622,7 +622,7 @@ impl Client {
             .map(|b| cstring(&b, "request body"))
             .transpose()?
             .map(|b| {
-                let len = b.as_bytes().len() as c_ulong;
+                let len = b.as_bytes().len() as u64;
                 (b.into_raw(), len)
             });
 
@@ -634,7 +634,7 @@ impl Client {
         // (verified from __on_zero_shared: `add x0, x0, #0x18`) and 32 bytes in on x86_64.
         let message = unsafe { emplace(a.http_message_block, 2048, http_msg_offset) };
         // SAFETY: zeroed storage for a URLRequest, which needs well under 2 KiB.
-        let request = unsafe { libc::calloc(1, 2048) };
+        let request = unsafe { calloc(1, 2048) };
         if request.is_null() {
             return Err("out of memory".into());
         }
@@ -915,7 +915,7 @@ impl Client {
             return Err(false);
         }
         // SAFETY: a live key context; `data` is an exclusive buffer of at least `whole` bytes.
-        let rc = unsafe {
+        let decrypt = || unsafe {
             (self.apple.decrypt_sample)(
                 ctx,
                 SAMPLE_SELECTOR,
@@ -924,12 +924,17 @@ impl Client {
                 whole,
             )
         };
+        #[cfg(unix)]
+        let rc = decrypt();
+        // The guard also makes this thread one that Android code can run on.
+        #[cfg(windows)]
+        let rc = call("decrypt", decrypt).map_err(|_| false)?;
         check_decrypt_rc(rc, whole)
     }
 
     /// The device-authenticated HLS master playlist URL for `adam`. For a song without one, the
     /// address of its `.m4p` file with the file's key as the fragment.
-    pub fn playlist(&self, adam: c_ulong) -> Option<String> {
+    pub fn playlist(&self, adam: u64) -> Option<String> {
         if adam == 0 || !self.ready("playlist") {
             return None;
         }
@@ -967,7 +972,7 @@ impl Client {
         (!sinf.is_empty()).then(|| format!("{url}#{FILE_KEY}{}:{}", to_hex(&sinf), to_hex(&sinf2)))
     }
 
-    fn lease_playlist(&self, adam: c_ulong) -> Option<String> {
+    fn lease_playlist(&self, adam: u64) -> Option<String> {
         let a = self.apple;
         let hls = [s(c"HLS")];
         let flavors = StdVector::borrowed(&hls);
@@ -990,7 +995,7 @@ impl Client {
         .flatten()
     }
 
-    fn purchase_playlist(&self, adam: c_ulong) -> Option<String> {
+    fn purchase_playlist(&self, adam: u64) -> Option<String> {
         let a = self.apple;
         let bag_key = s(c"subDownload");
         let params = CString::new(format!(
@@ -999,7 +1004,7 @@ impl Client {
         .ok()?;
         let params = s(&params);
         // SAFETY: zeroed storage for a PurchaseRequest, which needs well under 1 KiB.
-        let request = unsafe { libc::calloc(1, 1024) };
+        let request = unsafe { calloc(1, 1024) };
         if request.is_null() {
             return None;
         }
@@ -1138,7 +1143,7 @@ fn is_playlist(url: &str) -> bool {
     path.ends_with(".m3u8")
 }
 
-fn check_decrypt_rc(rc: c_long, whole: usize) -> Result<(), bool> {
+fn check_decrypt_rc(rc: i64, whole: usize) -> Result<(), bool> {
     if rc != 0 {
         log::warn!("FairPlay decrypt_sample failed (rc={rc}, {whole} bytes)");
         return Err(false);
@@ -1216,10 +1221,13 @@ fn downloads_allowed(status: &StdVector) -> bool {
 }
 
 fn request_context(a: &Apple, base_dir: &Path, fields: &[CString]) -> Result<SharedPtr, String> {
+    #[cfg(unix)]
     let dir_cstr = |p: &Path| {
-        CString::new(p.as_os_str().as_bytes())
+        CString::new(std::os::unix::ffi::OsStrExt::as_bytes(p.as_os_str()))
             .map_err(|_| "the session directory contains a NUL byte".to_owned())
     };
+    #[cfg(windows)]
+    let dir_cstr = |p: &Path| Ok::<_, String>(lyra_bionic::unix_path(p));
     let (mpl_db_c, base_c) = (dir_cstr(&base_dir.join("mpl_db"))?, dir_cstr(base_dir)?);
     let (mpl_db, base) = (s(&mpl_db_c), s(&base_c));
     let f: Vec<StdString<'_>> = fields.iter().map(|f| s(f)).collect();
@@ -1318,181 +1326,189 @@ fn ask_code() -> Vec<u8> {
     code
 }
 
-/// Apple asks for the account (or a verification code). Answers with the sign-in in
-/// progress; without one, cancels, so an expired session never resubmits an old password.
-unsafe extern "C" fn on_credentials(request: *mut SharedPtr, _handler: *mut SharedPtr) {
-    let Some(&a) = APPLE.get() else { return };
-    if request.is_null() {
-        return;
-    }
-    // SAFETY: Apple passes a non-null SharedPtr to CredentialsRequest.
-    let request = unsafe { (*request).obj };
-    if request.is_null() {
-        return;
-    }
-    let need_code = call("credentials request", || {
-        // SAFETY: a live non-null CredentialsRequest.
-        unsafe { (a.credentials_need_code)(request) != 0 }
-    })
-    .unwrap_or(false);
-    log::info!("Apple asks for credentials (code: {need_code})");
+android_fn! {
+    /// Apple asks for the account (or a verification code). Answers with the sign-in in
+    /// progress; without one, cancels, so an expired session never resubmits an old password.
+    fn on_credentials(request: *mut SharedPtr, _handler: *mut SharedPtr) {
+        let Some(&a) = APPLE.get() else { return };
+        if request.is_null() {
+            return;
+        }
+        // SAFETY: Apple passes a non-null SharedPtr to CredentialsRequest.
+        let request = unsafe { (*request).obj };
+        if request.is_null() {
+            return;
+        }
+        let need_code = call("credentials request", || {
+            // SAFETY: a live non-null CredentialsRequest.
+            unsafe { (a.credentials_need_code)(request) != 0 }
+        })
+        .unwrap_or(false);
+        log::info!("Apple asks for credentials (code: {need_code})");
 
-    let account = lock(&SIGN_IN)
-        .account
-        .as_ref()
-        .map(|acc| (acc.user.clone(), acc.password.clone()));
-    let mut cancelled = account.is_none();
-    if cancelled {
-        log::warn!("no sign-in in progress; cancelling Apple's credentials request");
-    }
-    let (mut user_bytes, mut password) = account.unwrap_or_default();
-    if need_code && !cancelled {
-        log::info!("FairPlay state: WAITING_2FA");
-        let mut code = ask_code();
-        if code.is_empty() {
-            // Answering with the bare password only counts as another wrong attempt.
-            cancelled = true;
-            lock(&SIGN_IN).cancelled = true;
-        } else {
-            password.extend_from_slice(&code);
+        let account = lock(&SIGN_IN)
+            .account
+            .as_ref()
+            .map(|acc| (acc.user.clone(), acc.password.clone()));
+        let mut cancelled = account.is_none();
+        if cancelled {
+            log::warn!("no sign-in in progress; cancelling Apple's credentials request");
         }
-        crate::signin::zero(&mut code);
-    }
-    if cancelled {
-        crate::signin::zero(&mut user_bytes);
-        user_bytes.clear();
+        let (mut user_bytes, mut password) = account.unwrap_or_default();
+        if need_code && !cancelled {
+            log::info!("FairPlay state: WAITING_2FA");
+            let mut code = ask_code();
+            if code.is_empty() {
+                // Answering with the bare password only counts as another wrong attempt.
+                cancelled = true;
+                lock(&SIGN_IN).cancelled = true;
+            } else {
+                password.extend_from_slice(&code);
+            }
+            crate::signin::zero(&mut code);
+        }
+        if cancelled {
+            crate::signin::zero(&mut user_bytes);
+            user_bytes.clear();
+            crate::signin::zero(&mut password);
+            password.clear();
+        }
+        let mut user = match CString::new(user_bytes) {
+            Ok(c) => c.into_bytes_with_nul(),
+            Err(e) => {
+                let mut bytes = e.into_vec();
+                crate::signin::zero(&mut bytes);
+                vec![0]
+            }
+        };
+        let mut password = match CString::new(password) {
+            Ok(c) => c.into_bytes_with_nul(),
+            Err(e) => {
+                let mut bytes = e.into_vec();
+                crate::signin::zero(&mut bytes);
+                vec![0]
+            }
+        };
+        let reply = (|| {
+            let ui = PRESENTATION.load(Ordering::Acquire);
+            if ui.is_null() {
+                return None;
+            }
+            let user_s = s(CStr::from_bytes_with_nul(&user).ok()?);
+            let pass_s = s(CStr::from_bytes_with_nul(&password).ok()?);
+            // SAFETY: the CredentialsResponse emplace vtable; libc++ puts it 24 bytes in. Apple
+            // keeps the response after this returns, so it is never freed here.
+            let response = unsafe { emplace(a.credentials_response_block, 80, 24) };
+            call("credentials response", || {
+                // SAFETY: live objects and strings for the calls.
+                unsafe {
+                    (a.credentials_response_new)(response.obj);
+                    (a.credentials_response_user)(response.obj, user_s.as_raw());
+                    (a.credentials_response_password)(response.obj, pass_s.as_raw());
+                    (a.credentials_response_type)(
+                        response.obj,
+                        if cancelled { CANCEL } else { SUBMIT },
+                    );
+                    (a.presentation_credentials_response)(ui, &response);
+                }
+            })
+            .ok()
+        })();
+        crate::signin::zero(&mut user);
         crate::signin::zero(&mut password);
-        password.clear();
+        if reply.is_none() {
+            log::warn!("could not answer Apple's credentials request");
+        }
     }
-    let mut user = match CString::new(user_bytes) {
-        Ok(c) => c.into_bytes_with_nul(),
-        Err(e) => {
-            let mut bytes = e.into_vec();
-            crate::signin::zero(&mut bytes);
-            vec![0]
+}
+
+android_fn! {
+    /// Apple raises a dialog. "Sign In" picks "Use Existing Apple ID"; anything else takes its
+    /// first button ("Not Now" for concurrent-stream dialogs), and is kept for the error text.
+    fn on_dialog(id: i64, dialog: *mut SharedPtr, _handler: *mut SharedPtr) {
+        let Some(&a) = APPLE.get() else { return };
+        if dialog.is_null() {
+            return;
         }
-    };
-    let mut password = match CString::new(password) {
-        Ok(c) => c.into_bytes_with_nul(),
-        Err(e) => {
-            let mut bytes = e.into_vec();
-            crate::signin::zero(&mut bytes);
-            vec![0]
+        // SAFETY: Apple passes a non-null SharedPtr to ProtocolDialog.
+        let dialog = unsafe { (*dialog).obj };
+        if dialog.is_null() {
+            return;
         }
-    };
-    let reply = (|| {
+        let read = call("dialog", || {
+            // SAFETY: a live ProtocolDialog; the strings and buttons are members it owns.
+            unsafe {
+                let title = read_string((a.dialog_title)(dialog));
+                let message = read_string((a.dialog_message)(dialog));
+                let buttons = (a.dialog_buttons)(dialog);
+                let buttons: Vec<(SharedPtr, String)> = if buttons.is_null() {
+                    Vec::new()
+                } else {
+                    (*buttons)
+                        .items::<SharedPtr>()
+                        .iter()
+                        .filter(|b| !b.obj.is_null())
+                        .map(|b| (*b, read_string((a.button_title)(b.obj))))
+                        .collect()
+                };
+                (title, message, buttons)
+            }
+        });
+        let Ok((title, message, buttons)) = read else {
+            return;
+        };
+        log::debug!("Apple dialog: {title}: {message}");
+        if !title.is_empty() && title != "Sign In" {
+            lock(&SIGN_IN).dialog = if message.is_empty() {
+                title.clone()
+            } else {
+                format!("{title}: {message}")
+            };
+        }
+        let choice = if title == "Sign In" {
+            buttons.iter().find(|(_, t)| t == "Use Existing Apple ID")
+        } else {
+            buttons.first()
+        };
+        if let Some((_, label)) = choice.filter(|_| title != "Sign In") {
+            log::debug!("dismissing Apple's dialog with {label:?}");
+        }
         let ui = PRESENTATION.load(Ordering::Acquire);
         if ui.is_null() {
-            return None;
+            return;
         }
-        let user_s = s(CStr::from_bytes_with_nul(&user).ok()?);
-        let pass_s = s(CStr::from_bytes_with_nul(&password).ok()?);
-        // SAFETY: the CredentialsResponse emplace vtable; libc++ puts it 24 bytes in. Apple
-        // keeps the response after this returns, so it is never freed here.
-        let response = unsafe { emplace(a.credentials_response_block, 80, 24) };
-        call("credentials response", || {
-            // SAFETY: live objects and strings for the calls.
+        // SAFETY: the ProtocolDialogResponse emplace vtable; libc++ puts it 24 bytes in. Apple
+        // keeps it and answers on another thread, so it is never freed here.
+        let response = unsafe { emplace(a.dialog_response_block, 72, 24) };
+        let _ = call("dialog response", || {
+            // SAFETY: live objects for the calls. Without a selected button Apple dereferences
+            // NULL, so one is always chosen when the dialog has any.
             unsafe {
-                (a.credentials_response_new)(response.obj);
-                (a.credentials_response_user)(response.obj, user_s.as_raw());
-                (a.credentials_response_password)(response.obj, pass_s.as_raw());
-                (a.credentials_response_type)(
-                    response.obj,
-                    if cancelled { CANCEL } else { SUBMIT },
-                );
-                (a.presentation_credentials_response)(ui, &response);
+                (a.dialog_response_new)(response.obj);
+                if let Some((button, _)) = choice {
+                    (a.dialog_response_select)(response.obj, button);
+                }
+                (a.presentation_dialog_response)(ui, &id, &response);
             }
-        })
-        .ok()
-    })();
-    crate::signin::zero(&mut user);
-    crate::signin::zero(&mut password);
-    if reply.is_none() {
-        log::warn!("could not answer Apple's credentials request");
+        });
     }
 }
 
-/// Apple raises a dialog. "Sign In" picks "Use Existing Apple ID"; anything else takes its
-/// first button ("Not Now" for concurrent-stream dialogs), and is kept for the error text.
-unsafe extern "C" fn on_dialog(id: i64, dialog: *mut SharedPtr, _handler: *mut SharedPtr) {
-    let Some(&a) = APPLE.get() else { return };
-    if dialog.is_null() {
-        return;
+android_fn! {
+    /// `std::function<void(const int&)>`: the lease ended. Must return at once.
+    fn on_lease_ended(_this: *mut Callable, code: *const c_int) {
+        // SAFETY: Apple passes the code by reference.
+        let code = if code.is_null() { -1 } else { unsafe { *code } };
+        recovery::lease_ended(code);
     }
-    // SAFETY: Apple passes a non-null SharedPtr to ProtocolDialog.
-    let dialog = unsafe { (*dialog).obj };
-    if dialog.is_null() {
-        return;
-    }
-    let read = call("dialog", || {
-        // SAFETY: a live ProtocolDialog; the strings and buttons are members it owns.
-        unsafe {
-            let title = read_string((a.dialog_title)(dialog));
-            let message = read_string((a.dialog_message)(dialog));
-            let buttons = (a.dialog_buttons)(dialog);
-            let buttons: Vec<(SharedPtr, String)> = if buttons.is_null() {
-                Vec::new()
-            } else {
-                (*buttons)
-                    .items::<SharedPtr>()
-                    .iter()
-                    .filter(|b| !b.obj.is_null())
-                    .map(|b| (*b, read_string((a.button_title)(b.obj))))
-                    .collect()
-            };
-            (title, message, buttons)
-        }
-    });
-    let Ok((title, message, buttons)) = read else {
-        return;
-    };
-    log::debug!("Apple dialog: {title}: {message}");
-    if !title.is_empty() && title != "Sign In" {
-        lock(&SIGN_IN).dialog = if message.is_empty() {
-            title.clone()
-        } else {
-            format!("{title}: {message}")
-        };
-    }
-    let choice = if title == "Sign In" {
-        buttons.iter().find(|(_, t)| t == "Use Existing Apple ID")
-    } else {
-        buttons.first()
-    };
-    if let Some((_, label)) = choice.filter(|_| title != "Sign In") {
-        log::debug!("dismissing Apple's dialog with {label:?}");
-    }
-    let ui = PRESENTATION.load(Ordering::Acquire);
-    if ui.is_null() {
-        return;
-    }
-    // SAFETY: the ProtocolDialogResponse emplace vtable; libc++ puts it 24 bytes in. Apple
-    // keeps it and answers on another thread, so it is never freed here.
-    let response = unsafe { emplace(a.dialog_response_block, 72, 24) };
-    let _ = call("dialog response", || {
-        // SAFETY: live objects for the calls. Without a selected button Apple dereferences
-        // NULL, so one is always chosen when the dialog has any.
-        unsafe {
-            (a.dialog_response_new)(response.obj);
-            if let Some((button, _)) = choice {
-                (a.dialog_response_select)(response.obj, button);
-            }
-            (a.presentation_dialog_response)(ui, &id, &response);
-        }
-    });
 }
 
-/// `std::function<void(const int&)>`: the lease ended. Must return at once.
-unsafe extern "C" fn on_lease_ended(_: *mut Callable, code: *const c_int) {
-    // SAFETY: Apple passes the code by reference.
-    let code = if code.is_null() { -1 } else { unsafe { *code } };
-    recovery::lease_ended(code);
-}
-
-/// `std::function<void(const shared_ptr<StoreErrorCondition>&)>`: playback failed. Must
-/// return at once.
-unsafe extern "C" fn on_playback_failed(_: *mut Callable, _error: *const SharedPtr) {
-    recovery::playback_failed();
+android_fn! {
+    /// `std::function<void(const shared_ptr<StoreErrorCondition>&)>`: playback failed. Must
+    /// return at once.
+    fn on_playback_failed(_this: *mut Callable, _error: *const SharedPtr) {
+        recovery::playback_failed();
+    }
 }
 
 #[cfg(test)]
