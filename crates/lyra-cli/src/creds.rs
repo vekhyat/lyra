@@ -35,6 +35,7 @@ struct SavedAudioPrefs {
     volume: f32,
     quality: QualityPref,
     dolby_atmos: bool,
+    atmos_spatial_only: bool,
     spatial_audio: SpatialMode,
 }
 
@@ -44,6 +45,7 @@ impl Default for SavedAudioPrefs {
             volume: 0.8,
             quality: QualityPref::Lossless,
             dolby_atmos: false,
+            atmos_spatial_only: false,
             spatial_audio: SpatialMode::Auto,
         }
     }
@@ -133,7 +135,10 @@ fn load_audio_defaults_from(dir: &Path) -> AudioDefaults {
     };
     AudioDefaults {
         volume_pct,
-        pref: PlaybackPref::with_spatial(saved.quality, saved.dolby_atmos, saved.spatial_audio),
+        pref: PlaybackPref {
+            spatial_only: saved.atmos_spatial_only,
+            ..PlaybackPref::with_spatial(saved.quality, saved.dolby_atmos, saved.spatial_audio)
+        },
     }
 }
 

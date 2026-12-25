@@ -9,6 +9,7 @@ pub mod caption;
 mod downloads;
 mod duplicates;
 mod first_run;
+pub mod font_menu;
 mod info;
 mod kit;
 mod library;
@@ -436,6 +437,7 @@ fn overlays(
                 .then(|| sound::output_popover(s, t).raise()),
         )
         .child_opt(lyrics_options::popover(s, t).map(El::raise))
+        .child_opt(font_menu::popover(s, t).map(El::raise))
         .child_opt(show_quality_popover.then(|| sound::quality_popover(s, t).raise()))
         .child_opt(
             s.eq_open

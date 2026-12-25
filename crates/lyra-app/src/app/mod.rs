@@ -373,6 +373,7 @@ pub struct Lyra {
     pub quality: Option<StreamQuality>,
     pub pref: QualityPref,
     pub dolby_atmos: bool,
+    pub atmos_spatial_only: bool,
     pub spatial_audio: SpatialMode,
     pub progress: Progress,
     /// The AutoMix overlap being heard, while it lasts.
@@ -380,10 +381,13 @@ pub struct Lyra {
     /// The status poll in flight left before the overlap was cut short.
     mix_stale: bool,
     pub volume: f32,
+    /// The last volume that was not silent, which unmuting goes back to.
+    pub unmuted_volume: f32,
     pub output_picker_open: bool,
     pub quality_popover_open: bool,
     /// Sing-Along and text options of the lyrics view.
     pub lyrics_options_open: bool,
+    pub font_menu: Option<crate::ui::font_menu::FontMenu>,
     pub output_devices: Load<Vec<AudioOutputDevice>>,
     pub output_device: Option<String>,
     pub output_error: Option<String>,
@@ -703,14 +707,20 @@ impl Lyra {
             quality: None,
             pref: saved.quality,
             dolby_atmos: saved.dolby_atmos,
+            atmos_spatial_only: saved.atmos_spatial_only,
             spatial_audio: saved.spatial_audio,
             progress: Progress::default(),
             mix: None,
             mix_stale: false,
             volume: saved.volume.clamp(0.0, 1.0),
+            unmuted_volume: [saved.volume, saved.unmuted_volume]
+                .into_iter()
+                .find(|v| *v > 0.0)
+                .unwrap_or(0.8),
             output_picker_open: false,
             quality_popover_open: false,
             lyrics_options_open: false,
+            font_menu: None,
             output_devices: Load::Idle,
             output_device: saved.output_device.clone(),
             output_error: None,
@@ -822,7 +832,10 @@ impl Lyra {
 
     /// Current streaming preference combining stereo quality, Dolby Atmos, and Spatial Audio.
     pub fn playback_pref(&self) -> PlaybackPref {
-        PlaybackPref::with_spatial(self.pref, self.dolby_atmos, self.spatial_audio)
+        PlaybackPref {
+            spatial_only: self.atmos_spatial_only,
+            ..PlaybackPref::with_spatial(self.pref, self.dolby_atmos, self.spatial_audio)
+        }
     }
 
     // ── Appearance & custom themes ───────────────────────────────────────────
@@ -993,27 +1006,11 @@ impl Lyra {
         (count, skipped)
     }
 
-    /// Moves `step` places through the lyrics fonts (all built-in presets plus any loaded/active custom fonts).
-    pub fn cycle_lyrics_font(&mut self, step: isize, tx: &mut rune::Tx) {
-        let mut ring: Vec<crate::theme::LyricsFont> = crate::theme::LyricsFont::OPTIONS.to_vec();
-        for &fam in &self.custom_font_families {
-            let f = crate::theme::LyricsFont::Custom(fam);
-            if !ring.contains(&f) {
-                ring.push(f);
-            }
-        }
-        if let Some(fam) = self.last_custom_lyrics_font {
-            let f = crate::theme::LyricsFont::Custom(fam);
-            if !ring.contains(&f) {
-                ring.push(f);
-            }
-        }
-        let next = ring
-            .iter()
-            .position(|&f| f == self.lyrics_font)
-            .map(|i| ring[(i as isize + step).rem_euclid(ring.len() as isize) as usize])
-            .unwrap_or(crate::theme::LyricsFont::Sans);
-        self.set_lyrics_font_tx(next, tx);
+    /// Closes the lyrics options and font menus whose page or panel went away, by key or by
+    /// remote, so that they don't open again by themselves.
+    pub fn close_hidden_menus(&mut self) {
+        self.lyrics_options_open = crate::ui::lyrics_options::is_shown(self);
+        self.font_menu = self.font_menu.filter(|menu| menu.is_shown(self));
     }
 
     /// Applies the active custom theme's suggested accent color when defined.
@@ -1372,6 +1369,7 @@ impl Lyra {
         self.playlist_sort_open = false;
         self.quality_popover_open = false;
         self.lyrics_options_open = false;
+        self.font_menu = None;
         if *entering != Page::Search {
             self.search_focused = false;
             self.suggestion_cursor = None;

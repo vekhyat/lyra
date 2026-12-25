@@ -240,6 +240,7 @@ impl Lyra {
             self.output_picker_open = false;
             self.quality_popover_open = false;
             self.lyrics_options_open = false;
+            self.font_menu = None;
             self.playlist_menu = None;
             if tx.window_maximized() {
                 tx.toggle_maximized();

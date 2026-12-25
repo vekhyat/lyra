@@ -7,6 +7,7 @@ use super::pages::page_header;
 use crate::app::{AccountUi, Appearance, DrmUi, Load, Lyra, PlaybarStyle, SidebarLogo, UpdateUi};
 use crate::icons;
 use crate::theme::{self, Theme};
+use crate::ui::font_menu::{self, FontMenu};
 use crate::ui::kit::{self, ChildOpt, accent_btn, flex_col, rise, secondary_btn};
 
 const CARD_PAD_X: f32 = 18.0;
@@ -75,7 +76,7 @@ pub(super) fn page(s: &Lyra, w: f32, own_frame: bool, t: Theme) -> El {
                 .child(rise(quality_card(s, t), 1))
                 .child(rise(super::sound::playback_card(s, t), 2))
                 .child(rise(appearance_card(s, t), 3))
-                .child(rise(fonts_card(s, inner_w, t), 4))
+                .child(rise(fonts_card(s, t), 4))
                 .child(rise(desktop_card(s, own_frame, t), 5))
                 .child(rise(search_card(s, t), 6))
                 .child(rise(super::scrobble::card(s, inner_w, t), 7))
@@ -767,96 +768,7 @@ fn accent_color_section(s: &Lyra, t: Theme) -> El {
         )
 }
 
-const FONT_GAP: f32 = 8.0;
-const FONT_CARD_MIN_W: f32 = 84.0;
-
-/// Card counts for each row of a font grid: as few rows as fit, filled evenly so that no card
-/// ends up alone on the last one.
-fn font_rows(cards: usize, w: f32) -> impl Iterator<Item = usize> {
-    let fit = (((w + FONT_GAP) / (FONT_CARD_MIN_W + FONT_GAP)) as usize).max(1);
-    let rows = cards.div_ceil(fit).max(1);
-    (0..rows).map(move |i| cards / rows + usize::from(i < cards % rows))
-}
-
-/// Equal-width font cards. `w` is the room inside the settings card.
-fn font_grid(key: &str, title: &str, cards: Vec<El>, w: f32) -> El {
-    let rows: Vec<usize> = font_rows(cards.len(), w).collect();
-    let cols = rows.first().copied().unwrap_or(1).max(1) as f32;
-    let card_w = (w - FONT_GAP * (cols - 1.0)) / cols;
-    let mut cards = cards.into_iter();
-    let mut grid = col()
-        .key(key)
-        .w_full()
-        .gap(FONT_GAP)
-        .role("radiogroup")
-        .label(title);
-    for n in rows {
-        let mut line = row().gap(FONT_GAP);
-        for card in cards.by_ref().take(n) {
-            line = line.child(card.w(card_w));
-        }
-        grid = grid.child(line);
-    }
-    grid
-}
-
-fn font_card(
-    key: String,
-    name: &str,
-    kind: &str,
-    specimen: rune::TextStyle,
-    active: bool,
-    t: Theme,
-    select: impl Fn(&mut Lyra, &mut rune::Tx) + Send + Sync + 'static,
-) -> El {
-    col()
-        .key(key)
-        .px(8.0)
-        .py(8.0)
-        .gap(2.0)
-        .items_center()
-        .radius(10.0)
-        .continuous_corners()
-        .fill(if active {
-            t.accent.alpha(if t.dark { 0.16 } else { 0.11 })
-        } else if t.dark {
-            t.surface_alt
-        } else {
-            t.bg
-        })
-        .border(
-            if active { 1.5 } else { 1.0 },
-            if active { t.accent_text } else { t.sep },
-        )
-        .hover(if active { Color::TRANSPARENT } else { t.hover })
-        .press(t.press)
-        .press_scale(0.98)
-        .motion(theme::SNAP)
-        .role("radio")
-        .label(format!("{name} {kind} font"))
-        .checked(active)
-        .focusable(true)
-        .cursor(rune::Cursor::Pointer)
-        .on_press(select)
-        .child(
-            text("Aa")
-                .font(specimen)
-                .color(if active { t.accent_text } else { t.text }),
-        )
-        .child(
-            kit::label(
-                name,
-                if active {
-                    theme::SMALL_STRONG
-                } else {
-                    theme::SMALL
-                },
-                if active { t.text } else { t.text2 },
-            )
-            .max_w_full()
-            .truncate(),
-        )
-}
+const FONT_MENU_W: f32 = 204.0;
 
 fn font_heading(title: &str, body: &str, t: Theme) -> El {
     flex_col()
@@ -865,74 +777,23 @@ fn font_heading(title: &str, body: &str, t: Theme) -> El {
         .child(kit::label_wrap(body, theme::SMALL, t.text3))
 }
 
-/// Loaded font files, plus `active` when it is a typed name that isn't one of them.
-fn custom_families(s: &Lyra, active: Option<&'static str>) -> Vec<(String, &'static str)> {
-    let mut families: Vec<_> = s
-        .custom_font_families
-        .iter()
-        .enumerate()
-        .map(|(i, &family)| (format!("file-{i}"), family))
-        .collect();
-    if let Some(name) = active.filter(|name| !s.custom_font_families.contains(name)) {
-        families.push(("Custom".into(), name));
-    }
-    families
-}
-
-fn interface_font_section(s: &Lyra, w: f32, t: Theme) -> El {
-    use theme::InterfaceFont;
-    let presets = InterfaceFont::OPTIONS.map(|font| (font.label().to_owned(), font));
-    let custom = custom_families(s, s.interface_font.custom_name())
-        .into_iter()
-        .map(|(key, family)| (key, InterfaceFont::Custom(family)));
-    let cards = presets
-        .into_iter()
-        .chain(custom)
-        .map(|(key, font)| {
-            font_card(
-                format!("interface-font-{key}"),
-                font.label(),
-                "interface",
-                font.specimen_style(),
-                s.interface_font == font,
-                t,
-                move |s, tx| s.set_interface_font(font, tx),
-            )
-        })
-        .collect();
-    col()
+fn interface_font_section(s: &Lyra, t: Theme) -> El {
+    row()
         .key("interface-font-section")
         .w_full()
+        .flex_wrap()
         .gap(10.0)
+        .center_y()
         .child(font_heading(
             "Interface font",
             "Used everywhere except lyrics. Default is Inter, which comes with Lyra.",
             t,
         ))
-        .child(font_grid("interface-font-grid", "Interface font", cards, w))
+        .child(font_menu::button(s, FontMenu::Interface, FONT_MENU_W, t))
 }
 
-fn lyrics_font_section(s: &Lyra, w: f32, t: Theme) -> El {
-    use theme::{LyricsFont, LyricsSize, LyricsWeight};
-    let presets = LyricsFont::OPTIONS.map(|font| (font.key_suffix().to_owned(), font));
-    let custom = custom_families(s, s.lyrics_font.custom_name())
-        .into_iter()
-        .map(|(key, family)| (key, LyricsFont::Custom(family)));
-    let cards = presets
-        .into_iter()
-        .chain(custom)
-        .map(|(key, font)| {
-            font_card(
-                format!("lyrics-font-{key}"),
-                font.label(),
-                "lyrics",
-                font.specimen_style(),
-                s.lyrics_font == font,
-                t,
-                move |s, tx| s.set_lyrics_font_tx(font, tx),
-            )
-        })
-        .collect();
+fn lyrics_font_section(s: &Lyra, t: Theme) -> El {
+    use theme::{LyricsSize, LyricsWeight};
     let size = segmented_choice(
         "lyrics-size",
         s.lyrics_size,
@@ -989,12 +850,19 @@ fn lyrics_font_section(s: &Lyra, w: f32, t: Theme) -> El {
         .key("lyrics-font-section")
         .w_full()
         .gap(10.0)
-        .child(font_heading(
-            "Lyrics font",
-            "Used in the lyrics drawer and full-screen Now Playing.",
-            t,
-        ))
-        .child(font_grid("lyrics-font-grid", "Lyrics font", cards, w))
+        .child(
+            row()
+                .w_full()
+                .flex_wrap()
+                .gap(10.0)
+                .center_y()
+                .child(font_heading(
+                    "Lyrics font",
+                    "Used in the lyrics drawer and full-screen Now Playing.",
+                    t,
+                ))
+                .child(font_menu::button(s, FontMenu::Lyrics, FONT_MENU_W, t)),
+        )
         .child(setting_row("Lyrics size", size, t))
         .child(setting_row("Lyrics weight", weight, t))
         .child(preview)
@@ -1077,16 +945,14 @@ fn custom_font_section(s: &Lyra, t: Theme) -> El {
         )
 }
 
-/// `w`: width of the settings column.
-fn fonts_card(s: &Lyra, w: f32, t: Theme) -> El {
-    let inner_w = w - 2.0 * CARD_PAD_X;
+fn fonts_card(s: &Lyra, t: Theme) -> El {
     card_sections(
         "fonts",
         "Fonts",
         "Choose typefaces for Lyra and for lyrics.",
         [
-            interface_font_section(s, inner_w, t),
-            lyrics_font_section(s, inner_w, t),
+            interface_font_section(s, t),
+            lyrics_font_section(s, t),
             custom_font_section(s, t),
         ],
         t,
@@ -1443,6 +1309,17 @@ fn quality_card(s: &Lyra, t: Theme) -> El {
             Lyra::toggle_dolby_atmos,
         ));
     if s.dolby_atmos {
+        c = c.child(kit::divider_subtle(t).key("atmos-spatial-sep")).child(
+            toggle_row(
+                "atmos-spatial-switch",
+                "Only with surround or Spatial Audio",
+                "Play Dolby Atmos on 5.1 and 7.1 outputs, and on headphones with Headphone Spatial Audio. Stereo outputs get the quality above.",
+                s.atmos_spatial_only,
+                t,
+                Lyra::toggle_atmos_spatial_only,
+            )
+            .key("atmos-spatial-row"),
+        );
         let spatial = segmented_choice(
             "spatial-audio",
             s.spatial_audio,
@@ -2009,8 +1886,11 @@ mod tests {
 
         // Selecting a lyrics font updates state and keeps the live preview rendered.
         assert_eq!(rt.state.lyrics_font, theme::LyricsFont::Sans);
+        rt.click("lyrics-font-menu");
+        rt.frame(0.5);
         rt.click("lyrics-font-Editorial");
         rt.frame(0.2);
+        assert_eq!(rt.state.font_menu, None);
         assert_eq!(rt.state.lyrics_font, theme::LyricsFont::Editorial);
         assert!(rt.find("lyrics-font-preview").is_some());
 
@@ -2030,17 +1910,14 @@ mod tests {
             rt.state.lyrics_font,
             theme::LyricsFont::custom("EB Garamond").unwrap()
         );
-        assert!(rt.find("lyrics-font-Custom").is_some());
         assert!(rt.find("custom-font-error").is_none());
 
-        // Cycling lyrics font includes the custom font alongside all 8 presets.
-        rt.update(|s, tx| s.cycle_lyrics_font(1, tx));
-        assert_eq!(rt.state.lyrics_font, theme::LyricsFont::Sans);
-        for expected in theme::LyricsFont::OPTIONS.into_iter().skip(1) {
-            rt.update(|s, tx| s.cycle_lyrics_font(1, tx));
-            assert_eq!(rt.state.lyrics_font, expected);
-        }
-        rt.update(|s, tx| s.cycle_lyrics_font(1, tx));
+        // A typed font stays in the menu after another one is chosen.
+        rt.update(|s, tx| s.set_lyrics_font_tx(theme::LyricsFont::Sans, tx));
+        rt.click("lyrics-font-menu");
+        rt.frame(0.5);
+        rt.click("lyrics-font-Custom");
+        rt.frame(0.2);
         assert_eq!(
             rt.state.lyrics_font,
             theme::LyricsFont::custom("EB Garamond").unwrap()
@@ -2057,70 +1934,6 @@ mod tests {
     }
 
     #[test]
-    fn font_grids_have_equal_cards_and_never_strand_one() {
-        for cards in 2..40 {
-            for w in [180.0, 300.0, 420.0, 560.0, 744.0] {
-                let rows: Vec<usize> = super::font_rows(cards, w).collect();
-                assert_eq!(rows.iter().sum::<usize>(), cards);
-                assert!(rows[0] - rows[rows.len() - 1] <= 1);
-                assert!(
-                    rows[rows.len() - 1] > 1 || rows[0] <= 2,
-                    "{cards} at {w}: {rows:?}"
-                );
-            }
-        }
-
-        for win_w in [580.0, 900.0, 1440.0] {
-            let mut app = Lyra::new(Backend::mock(), Saved::default());
-            app.sync = true;
-            app.boot();
-            app.go(Page::Settings);
-            let mut rt = Runtime::new(app, crate::ui::view, (win_w, 3200.0), Env::default());
-            rt.frame(0.0);
-            rt.frame(0.5);
-            let grid = rt.presented("lyrics-font-grid").unwrap().0;
-            let rects = theme::LyricsFont::OPTIONS.map(|f| {
-                rt.presented(&format!("lyrics-font-{}", f.key_suffix()))
-                    .unwrap()
-                    .0
-            });
-            for r in rects {
-                assert!((r[2] - rects[0][2]).abs() < 0.5, "{win_w}: {rects:?}");
-                assert!(r[0] + r[2] <= grid[0] + grid[2] + 0.5, "{win_w}: overflow");
-            }
-            let on_last_row = rects.iter().filter(|r| r[1] == rects[7][1]).count();
-            assert!(on_last_row > 1, "{win_w}: {rects:?}");
-
-            // The first row of each grid ends at the card's inner edge.
-            for (grid, card) in [
-                ("lyrics-font-grid", "lyrics-font-"),
-                ("interface-font-grid", "interface-font-"),
-            ] {
-                let grid = rt.presented(grid).unwrap().0;
-                let keys: Vec<String> = if card.starts_with('l') {
-                    theme::LyricsFont::OPTIONS
-                        .map(|f| format!("{card}{}", f.key_suffix()))
-                        .into()
-                } else {
-                    theme::InterfaceFont::OPTIONS
-                        .map(|f| format!("{card}{}", f.label()))
-                        .into()
-                };
-                let right = keys
-                    .iter()
-                    .filter_map(|k| rt.presented(k))
-                    .map(|p| p.0[0] + p.0[2])
-                    .fold(0.0, f32::max);
-                assert!(
-                    (right - grid[0] - grid[2]).abs() < 0.6,
-                    "{win_w}: {card} ends at {right}, not {}",
-                    grid[0] + grid[2]
-                );
-            }
-        }
-    }
-
-    #[test]
     fn interface_font_and_lyrics_size_and_weight_apply_live() {
         let mut app = Lyra::new(Backend::mock(), Saved::default());
         app.sync = true;
@@ -2130,6 +1943,8 @@ mod tests {
         rt.frame(0.0);
         rt.frame(0.5);
 
+        rt.click("interface-font-menu");
+        rt.frame(0.5);
         rt.click("interface-font-Serif");
         rt.frame(0.2);
         assert_eq!(rt.state.interface_font, theme::InterfaceFont::Serif);
@@ -2143,9 +1958,11 @@ mod tests {
         rt.click("interface-font-custom-apply");
         rt.frame(0.2);
         assert_eq!(rt.font_families().0, "Fira Sans, Inter");
-        assert!(rt.find("interface-font-Custom").is_some());
         assert_eq!(rt.state.lyrics_font, theme::LyricsFont::Sans);
 
+        rt.click("interface-font-menu");
+        rt.frame(0.5);
+        assert!(rt.find("interface-font-Custom").is_some());
         rt.click("interface-font-Default");
         rt.frame(0.2);
         assert_eq!(rt.font_families().0, "Inter");

@@ -5,6 +5,7 @@ use rune::{Align, Color, Drag, El, Live, LiveText, Phase, Side, Tx, col, el, row
 use crate::app::{Lyra, Panel};
 use crate::icons;
 use crate::theme::{self, LyricsSize, Theme};
+use crate::ui::font_menu::{self, FontMenu};
 use crate::ui::kit::{self, ChildOpt};
 use crate::ui::settings::switch;
 
@@ -21,6 +22,11 @@ fn anchor(s: &Lyra) -> Option<&'static str> {
     } else {
         (s.panel == Panel::Lyrics).then_some("lyrics-options")
     }
+}
+
+/// Whether the options are open over lyrics that are still on screen.
+pub fn is_shown(s: &Lyra) -> bool {
+    s.lyrics_options_open && anchor(s).is_some()
 }
 
 /// Opens the options. While Sing-Along is lowering the vocals, it shows a lit microphone.
@@ -49,14 +55,14 @@ pub fn popover(s: &Lyra, t: Theme) -> Option<El> {
         .gap(10.0)
         .child(sing_along(s, t))
         .child(kit::divider_subtle(t))
-        .child(stepper(
-            "lyrics-font",
-            "Font",
-            s.lyrics_font.label(),
-            [true, true],
-            t,
-            |s, step, tx| s.cycle_lyrics_font(step, tx),
-        ))
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .child(kit::label("Font", theme::BODY, t.text))
+                .child(el().grow(1.0))
+                .child(font_menu::button(s, FontMenu::LyricsOptions, 166.0, t)),
+        )
         .child(stepper(
             "lyrics-size",
             "Size",
@@ -79,7 +85,10 @@ pub fn popover(s: &Lyra, t: Theme) -> Option<El> {
         8.0,
         Some((0.06, 0.95)),
         t,
-        |s| s.lyrics_options_open = false,
+        |s| {
+            s.lyrics_options_open = false;
+            s.font_menu = None;
+        },
     ))
 }
 
@@ -330,13 +339,14 @@ mod tests {
         assert!(pb.sing_along().enabled);
         assert!(rt.find("sing-along-slider").is_some());
 
-        rt.click("lyrics-font-next");
-        rt.frame(0.1);
+        rt.click("lyrics-options-font-menu");
+        rt.frame(0.5);
+        rt.click("lyrics-font-Serif");
+        rt.frame(0.5);
         assert_eq!(rt.state.lyrics_font, theme::LyricsFont::Serif);
-        rt.click("lyrics-font-prev");
+        assert!(rt.state.lyrics_options_open, "only the font list closes");
         rt.click("lyrics-size-next");
         rt.frame(0.1);
-        assert_eq!(rt.state.lyrics_font, theme::LyricsFont::Sans);
         assert_eq!(rt.state.lyrics_size, LyricsSize::Large);
 
         // Songs Sing-Along cannot work on say so in place of the slider.
@@ -375,5 +385,56 @@ mod tests {
         live.show(2.0);
         assert_eq!(live.thumb.get()[0], VOCALS_W - VOCALS_THUMB);
         assert_eq!(live.percent.get().as_ref(), "100%");
+    }
+
+    #[test]
+    fn the_font_list_fits_the_miniplayer_takes_arrow_keys_and_closes_with_the_lyrics() {
+        let mut s = playing_with_lyrics(Arc::new(MockPlayback::default()));
+        s.panel = Panel::None;
+        s.volume = 0.5;
+        s.mini.active = true;
+        s.mini.style = crate::ui::mini::MiniStyle::Strip;
+        s.mini.panel = Panel::Lyrics;
+        let (w, h) = crate::ui::mini::STRIP_DRAWER_SIZE;
+        let mut rt = Runtime::new(s, crate::ui::view, (w, h), Env::default());
+        rt.on_key = Some(crate::keys::on_key);
+        rt.frame(0.0);
+        rt.frame(0.5);
+        rt.click("mini-lyrics-options");
+        rt.frame(1.0);
+        rt.click("lyrics-options-font-menu");
+        rt.frame(1.5);
+        rt.frame(2.0);
+        let [_, y, _, list_h] = rt.presented("font-list").unwrap().0;
+        assert!(y >= 0.0 && y + list_h <= h, "{y} + {list_h} is outside {h}");
+
+        let press = |rt: &mut Runtime<Lyra>, key| {
+            rt.key(rune::KeyEvent {
+                key,
+                mods: rune::Mods::default(),
+            });
+        };
+        press(&mut rt, rune::Key::Down);
+        press(&mut rt, rune::Key::Down);
+        rt.frame(2.1);
+        assert_eq!(rt.state.volume, 0.5, "arrows move through the list");
+        assert_eq!(rt.state.lyrics_font, theme::LyricsFont::Sans);
+        press(&mut rt, rune::Key::Right);
+        press(&mut rt, rune::Key::Text("l".into()));
+        rt.frame(2.15);
+        assert_eq!(rt.state.mini.panel, Panel::Lyrics, "shortcuts wait");
+        press(&mut rt, rune::Key::Enter);
+        rt.frame(2.2);
+        // The first Down shows where the list is, the second moves on.
+        assert_eq!(rt.state.lyrics_font, theme::LyricsFont::Serif);
+        assert_eq!(rt.state.font_menu, None);
+
+        rt.click("lyrics-options-font-menu");
+        rt.frame(3.0);
+        rt.update(|s, tx| s.toggle_lyrics(tx));
+        rt.frame(4.0);
+        assert!(rt.find("font-list").is_none());
+        rt.state.close_hidden_menus();
+        assert!(rt.state.font_menu.is_none() && !rt.state.lyrics_options_open);
     }
 }

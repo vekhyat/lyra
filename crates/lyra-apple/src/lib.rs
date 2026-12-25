@@ -3347,8 +3347,41 @@ mod network_and_cache_tests {
     use super::*;
     use std::io::{Read, Write};
     use std::net::{TcpListener, TcpStream};
+    use std::sync::Condvar;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::thread;
+
+    /// Makes a [`FakeAmp`] hold each request until enough of them have arrived, which only
+    /// happens when they are sent at the same time.
+    struct Overlap {
+        arrived: Mutex<usize>,
+        more: Condvar,
+        /// For each request, how many must have arrived before it is answered.
+        needed: &'static [usize],
+    }
+
+    impl Overlap {
+        fn new(needed: &'static [usize]) -> Self {
+            Self {
+                arrived: Mutex::new(0),
+                more: Condvar::new(),
+                needed,
+            }
+        }
+
+        fn reached(&self, seq: usize) -> bool {
+            let needed = self.needed.get(seq).copied().unwrap_or(0);
+            let mut arrived = self.arrived.lock().unwrap();
+            *arrived += 1;
+            self.more.notify_all();
+            let wait = Duration::from_secs(5);
+            let (_arrived, wait) = self
+                .more
+                .wait_timeout_while(arrived, wait, |n| *n < needed)
+                .unwrap();
+            !wait.timed_out()
+        }
+    }
 
     struct FakeAmp {
         base: String,
@@ -3527,11 +3560,15 @@ mod network_and_cache_tests {
             fixture("genres.json"),
             fixture("charts_genre.json"),
         );
-        let server = FakeAmp::start(move |_, path, _| {
+        // The storefront comes first, then the genres and charts together.
+        let overlap = Overlap::new(&[1, 3, 3]);
+        let server = FakeAmp::start(move |_, path, seq| {
+            if !overlap.reached(seq) {
+                return Some((500, "{}".into()));
+            }
             if path.starts_with("/v1/storefronts/") {
                 return Some((200, sf_json.clone()));
             }
-            thread::sleep(Duration::from_millis(80));
             if path.contains("/charts") {
                 Some((200, charts_json.clone()))
             } else if path.contains("/genres") {
@@ -3544,13 +3581,10 @@ mod network_and_cache_tests {
         let _ = client.locale_tag().unwrap();
         server.clear_requests();
 
-        let t0 = Instant::now();
         let home = client.browse().unwrap();
-        let browse_ms = t0.elapsed().as_millis();
         assert_eq!(home.genres.len(), 3);
         assert!(!home.charts.is_empty());
         assert_eq!(server.total_requests(), 2);
-        assert!(browse_ms < 145, "browse was not parallel: {browse_ms}ms");
 
         server.clear_requests();
         let pop = client.genre("14").unwrap();
@@ -3711,8 +3745,11 @@ mod network_and_cache_tests {
         let personal_json = r#"{"data":[{"id":"ra.p","type":"stations","attributes":{"name":"My Station","isLive":false,"playParams":{"format":"tracks"}}}]}"#;
         let genres_json = r#"{"data":[{"id":"sg.1","type":"station-genres","attributes":{"name":"Pop"}},{"id":"sg.2","type":"station-genres","attributes":{"name":"Rock"}}]}"#;
         let genre_stations_json = r#"{"data":[{"id":"ra.g","type":"stations","attributes":{"name":"Genre Radio","isLive":false,"playParams":{"format":"tracks"}}}]}"#;
-        let server = FakeAmp::start(move |_, path, _| {
-            thread::sleep(Duration::from_millis(35));
+        let overlap = Overlap::new(&[4, 4, 4, 4, 6, 6]);
+        let server = FakeAmp::start(move |_, path, seq| {
+            if !overlap.reached(seq) {
+                return Some((500, "{}".into()));
+            }
             if path.contains("apple-music-live-radio") {
                 Some((200, live_json.into()))
             } else if path.contains("personal") {
@@ -3728,16 +3765,13 @@ mod network_and_cache_tests {
             }
         });
         let client = test_client(&server.base, "us");
-        let t0 = Instant::now();
         let radio = client.radio().unwrap();
-        let elapsed_ms = t0.elapsed().as_millis();
         assert_eq!(radio.live.len(), 1);
         assert!(radio.personal.is_some());
         assert_eq!(radio.genres.len(), 2);
         assert_eq!(radio.genres[0].stations.len(), 1);
         assert_eq!(radio.genres[1].stations.len(), 1);
         assert_eq!(server.total_requests(), 6);
-        assert!(elapsed_ms < 190, "radio was not parallel: {elapsed_ms}ms");
 
         server.clear_requests();
         assert_eq!(client.radio().unwrap().genres.len(), 2);

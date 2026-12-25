@@ -33,10 +33,6 @@ const MAX_BYTES: usize = 160 * 1024 * 1024;
 const DISK_CACHE_MAX_BYTES: u64 = 256 * 1024 * 1024;
 /// Maximum pending background disk-cache writes buffered before dropping new writes cleanly.
 const MAX_QUEUED_DISK_WRITES: usize = 64;
-/// Maximum concurrent worker threads re-decoding GPU-evicted artwork from disk cache.
-const MAX_DISK_RELOAD_WORKERS: usize = 2;
-/// Maximum pending disk-cache GPU reload requests before falling back to normal fetch.
-const MAX_QUEUED_DISK_RELOADS: usize = 64;
 /// Hard ceiling on concurrent artwork download & decode worker threads / HTTP sockets.
 pub const MAX_CONCURRENT_FETCHES: usize = 8;
 /// Maximum pending artwork requests buffered in the priority queue before oldest thumbnails drop.
@@ -79,29 +75,16 @@ fn tier_for(px: u32) -> SizeTier {
 
 pub struct Art {
     pub px: Pixels,
-    /// `px` blurred, for the background of full-screen Now Playing. Only `LARGE` covers have it.
-    pub blurred: Option<Pixels>,
     pub palette: Palette,
     palette_computed: bool,
     bytes: usize,
-    lost: Arc<AtomicBool>,
 }
 
-impl Art {
-    /// The GPU dropped the pixels and they are not coming back by themselves.
-    fn is_gone(&self) -> bool {
-        self.px.needs_reload() || self.lost.load(Ordering::Acquire)
-    }
-}
-
-/// A decoded image built on a worker thread with GPU-only `Pixels` already populated.
+/// A decoded image built on a worker thread.
 pub struct Decoded {
     px: Pixels,
-    blurred: Option<Pixels>,
     palette: Option<Palette>,
     bytes: usize,
-    /// Set when the pixels could not be restored after the GPU dropped them.
-    lost: Arc<AtomicBool>,
 }
 
 /// One completed artwork decode delivered from a worker thread to the UI thread.
@@ -181,11 +164,11 @@ impl Entry {
     }
 
     fn highest_ready_tier(&self) -> Option<SizeTier> {
-        if matches!(&self.large, Slot::Ready(a) if !a.is_gone()) {
+        if matches!(self.large, Slot::Ready(_)) {
             Some(SizeTier::Large)
-        } else if matches!(&self.small, Slot::Ready(a) if !a.is_gone()) {
+        } else if matches!(self.small, Slot::Ready(_)) {
             Some(SizeTier::Small)
-        } else if matches!(&self.thumb, Slot::Ready(a) if !a.is_gone()) {
+        } else if matches!(self.thumb, Slot::Ready(_)) {
             Some(SizeTier::Thumb)
         } else {
             None
@@ -194,9 +177,7 @@ impl Entry {
 
     fn best(&self) -> Option<&Art> {
         for slot in [&self.large, &self.small, &self.thumb] {
-            if let Slot::Ready(a) = slot
-                && !a.is_gone()
-            {
+            if let Slot::Ready(a) = slot {
                 return Some(a);
             }
         }
@@ -267,14 +248,11 @@ impl ArtCache {
             } else {
                 let needs_load = match entry.slot(tier) {
                     Slot::Empty => true,
-                    Slot::Ready(a) => a.is_gone(),
                     Slot::Missing(at) => at.elapsed() >= MISSING_RETRY,
-                    Slot::Loading => false,
+                    Slot::Loading | Slot::Ready(_) => false,
                 };
                 if needs_load {
-                    let before = entry.bytes();
                     *entry.slot_mut(tier) = Slot::Loading;
-                    self.bytes = self.bytes.saturating_sub(before) + entry.bytes();
                 }
                 Some(needs_load)
             }
@@ -326,11 +304,9 @@ impl ArtCache {
             };
             Slot::Ready(Box::new(Art {
                 px: d.px,
-                blurred: d.blurred,
                 palette,
                 palette_computed,
                 bytes: d.bytes,
-                lost: d.lost,
             }))
         });
         let is_ready = matches!(slot, Slot::Ready(_));
@@ -487,10 +463,8 @@ impl DiskArtCache {
         self.dir.join(disk_cache_filename(template, side))
     }
 
-    fn read_with_path(&self, template: &str, side: u32) -> Option<(Vec<u8>, PathBuf)> {
-        let path = self.entry_path(template, side);
-        let bytes = read_cached_image_file(&path)?;
-        Some((bytes, path))
+    fn read(&self, template: &str, side: u32) -> Option<Vec<u8>> {
+        read_cached_image_file(&self.entry_path(template, side))
     }
 
     fn enqueue_write(&self, template: &str, side: u32, bytes: Vec<u8>) {
@@ -752,116 +726,6 @@ fn disk_writer_loop(writer: Arc<DiskCacheWriter>) {
     }
 }
 
-/// Where to find a cover again after the GPU dropped it.
-#[derive(Clone)]
-struct Reload {
-    path: PathBuf,
-    url: String,
-}
-
-struct DiskReloadJob {
-    pixels: Pixels,
-    from: Reload,
-    side: u32,
-    lost: Arc<AtomicBool>,
-}
-
-impl DiskReloadJob {
-    /// The file may have been pruned or damaged since: then `fetch` the cover again. If that
-    /// fails too, [`ArtCache`] loads it like a new one.
-    fn run(self, fetch: impl FnOnce(&str) -> Option<Vec<u8>>) {
-        let decode = |bytes: Vec<u8>| {
-            let limits = rune::image::ImageLimits::default();
-            rune::image::raster_rgba_cover(&bytes, self.side, limits).ok()
-        };
-        let rgba = read_cached_image_file(&self.from.path)
-            .and_then(decode)
-            .or_else(|| fetch(&self.from.url).and_then(decode));
-        match rgba {
-            Some(rgba) => self.pixels.set_gpu_only(self.side, self.side, rgba),
-            None => self.lost.store(true, Ordering::Release),
-        }
-    }
-}
-
-#[derive(Default)]
-struct DiskReloadState {
-    queue: VecDeque<DiskReloadJob>,
-    workers: usize,
-    idle: usize,
-}
-
-struct DiskReloadPool {
-    state: Mutex<DiskReloadState>,
-    cond: Condvar,
-}
-
-fn disk_reload_pool() -> &'static Arc<DiskReloadPool> {
-    static POOL: OnceLock<Arc<DiskReloadPool>> = OnceLock::new();
-    POOL.get_or_init(|| {
-        Arc::new(DiskReloadPool {
-            state: Mutex::new(DiskReloadState::default()),
-            cond: Condvar::new(),
-        })
-    })
-}
-
-/// Mirrors [`ArtLoader::set_offline_mode`] for reloads, which belong to no loader.
-static OFFLINE: AtomicBool = AtomicBool::new(false);
-
-fn schedule_disk_reload(pixels: &Pixels, from: &Reload, side: u32, lost: &Arc<AtomicBool>) {
-    let pool = disk_reload_pool();
-    let mut s = pool.state.lock().unwrap_or_else(|e| e.into_inner());
-    if s.queue.len() >= MAX_QUEUED_DISK_RELOADS {
-        return;
-    }
-    let _ = pixels.take_reload_requested();
-    s.queue.push_back(DiskReloadJob {
-        pixels: pixels.clone(),
-        from: from.clone(),
-        side,
-        lost: lost.clone(),
-    });
-    if s.workers < MAX_DISK_RELOAD_WORKERS && s.idle < s.queue.len() {
-        let p = Arc::clone(pool);
-        if std::thread::Builder::new()
-            .name("lyra-art-reload".into())
-            .spawn(move || disk_reload_loop(p))
-            .is_ok()
-        {
-            s.workers += 1;
-        }
-    }
-    pool.cond.notify_one();
-}
-
-fn disk_reload_loop(pool: Arc<DiskReloadPool>) {
-    let mut s = pool.state.lock().unwrap_or_else(|e| e.into_inner());
-    loop {
-        if let Some(job) = s.queue.pop_front() {
-            drop(s);
-            job.run(|url| {
-                (!OFFLINE.load(Ordering::Relaxed))
-                    .then(|| fetch_http_bytes(artwork_agent(), url, is_safe_https_url))
-                    .flatten()
-            });
-            s = pool.state.lock().unwrap_or_else(|e| e.into_inner());
-            continue;
-        }
-        s.idle += 1;
-        let (next_s, wait) = pool
-            .cond
-            .wait_timeout(s, WORKER_IDLE_EXIT)
-            .unwrap_or_else(|e| e.into_inner());
-        s = next_s;
-        s.idle = s.idle.saturating_sub(1);
-        if wait.timed_out() && s.queue.is_empty() {
-            s.workers = s.workers.saturating_sub(1);
-            return;
-        }
-    }
-}
-
 // ── Shared HTTP agent & bounded artwork download pool ───────────────────────
 
 fn build_agent(https_only: bool) -> ureq::Agent {
@@ -1086,7 +950,6 @@ impl Default for ArtLoader {
 
 impl ArtLoader {
     pub fn new(offline_mode: bool) -> Self {
-        OFFLINE.store(offline_mode, Ordering::Relaxed);
         Self::with_runner(
             MAX_CONCURRENT_FETCHES,
             MAX_QUEUED_FETCHES,
@@ -1144,7 +1007,6 @@ impl ArtLoader {
     /// Updates live offline suppression so queued remote requests also skip HTTP when toggled on.
     pub fn set_offline_mode(&self, offline: bool) {
         self.pool.offline.store(offline, Ordering::Relaxed);
-        OFFLINE.store(offline, Ordering::Relaxed);
     }
 
     /// Number of normal-priority (`SMALL`) requests currently sitting in the queue.
@@ -1485,19 +1347,14 @@ fn fetch_inner(
         );
     }
     if let Some(bytes) = local_artwork_bytes(be, template, check_downloads)
-        && let Some(decoded) = decode_with_options(&bytes, side, compute_palette, None)
+        && let Some(decoded) = decode_with_options(&bytes, side, compute_palette)
     {
         return Some(decoded);
     }
     let disk = default_disk_cache();
-    let reload = |path| Reload {
-        path,
-        url: url.to_owned(),
-    };
     if let Some(cache) = disk
-        && let Some((bytes, path)) = cache.read_with_path(template, side)
-        && let Some(decoded) =
-            decode_with_options(&bytes, side, compute_palette, Some(reload(path)))
+        && let Some(bytes) = cache.read(template, side)
+        && let Some(decoded) = decode_with_options(&bytes, side, compute_palette)
     {
         return Some(decoded);
     }
@@ -1505,8 +1362,7 @@ fn fetch_inner(
         return None;
     }
     let bytes = fetch_http_bytes(artwork_agent(), url, is_safe_https_url)?;
-    let again = disk.map(|c| reload(c.entry_path(template, side)));
-    let decoded = decode_with_options(&bytes, side, compute_palette, again)?;
+    let decoded = decode_with_options(&bytes, side, compute_palette)?;
     if let Some(cache) = disk {
         cache.enqueue_write(template, side, bytes);
     }
@@ -1542,7 +1398,7 @@ fn fetch_with_palette(
     compute_palette: bool,
 ) -> Option<Decoded> {
     if let Some(bytes) = local_bytes(template)
-        && let Some(decoded) = decode_with_options(&bytes, side, compute_palette, None)
+        && let Some(decoded) = decode_with_options(&bytes, side, compute_palette)
     {
         return Some(decoded);
     }
@@ -1550,101 +1406,21 @@ fn fetch_with_palette(
         return None;
     }
     let bytes = remote_bytes(url)?;
-    decode_with_options(&bytes, side, compute_palette, None)
+    decode_with_options(&bytes, side, compute_palette)
 }
 
-fn decode_with_options(
-    bytes: &[u8],
-    side: u32,
-    compute_palette: bool,
-    reload: Option<Reload>,
-) -> Option<Decoded> {
+fn decode_with_options(bytes: &[u8], side: u32, compute_palette: bool) -> Option<Decoded> {
     let rgba =
         rune::image::raster_rgba_cover(bytes, side, rune::image::ImageLimits::default()).ok()?;
     let byte_len = rgba.len();
     let palette = compute_palette.then(|| dominant(&rgba));
-    let blurred = (side >= LARGE).then(|| {
-        let n = BLUR_SIDE as u32;
-        Pixels::from_rgba(n, n, blur(&rgba, side as usize))
-    });
-    let px = Pixels::new();
-    px.set_gpu_only(side, side, rgba);
-    let lost = Arc::new(AtomicBool::new(false));
-    if let Some(from) = reload {
-        let lost = lost.clone();
-        px.on_reload(move |pixels| schedule_disk_reload(pixels, &from, side, &lost));
-    }
     Some(Decoded {
-        px,
-        blurred,
+        // Rune drops covers from the graphics card at any time, even visible ones. It can only
+        // put them back in the same frame if the pixels are still here.
+        px: Pixels::from_rgba(side, side, rgba),
         palette,
-        bytes: byte_len
-            + if side >= LARGE {
-                BLUR_SIDE * BLUR_SIDE * 4
-            } else {
-                0
-            },
-        lost,
+        bytes: byte_len,
     })
-}
-
-/// Side of a blurred cover. Nothing finer survives the blur, so the GPU can stretch it.
-const BLUR_SIDE: usize = 128;
-
-/// The `side`-square `rgba` shrunk to [`BLUR_SIDE`] and blurred. Across a full-screen window it
-/// looks like the cover under a live `.blur(72.0)`, which the GPU would redo on every frame.
-fn blur(rgba: &[u8], side: usize) -> Vec<u8> {
-    const N: usize = BLUR_SIDE;
-    const SIGMA: f32 = 2.2;
-    const REACH: usize = 8;
-    let weights: [f32; REACH + 1] =
-        std::array::from_fn(|d| (-((d * d) as f32) / (2.0 * SIGMA * SIGMA)).exp());
-    let total = weights[0] + 2.0 * weights[1..].iter().sum::<f32>();
-
-    let mut small = vec![[0.0f32; 3]; N * N];
-    for (i, cell) in small.iter_mut().enumerate() {
-        let span = |at: usize| at * side / N..((at + 1) * side / N).max(at * side / N + 1);
-        let mut count = 0.0;
-        for y in span(i / N) {
-            for x in span(i % N) {
-                let at = (y * side + x) * 4;
-                for c in 0..3 {
-                    cell[c] += f32::from(rgba[at + c]);
-                }
-                count += 1.0;
-            }
-        }
-        *cell = cell.map(|sum| sum / count);
-    }
-    // One pass along each axis. Edge cells repeat past the edge.
-    for stride in [1, N] {
-        let src = small.clone();
-        for (i, cell) in small.iter_mut().enumerate() {
-            let at = i / stride % N;
-            let line = i - at * stride;
-            let mut sum = [0.0; 3];
-            for (d, weight) in weights.iter().enumerate() {
-                let near = [at.saturating_sub(d), (at + d).min(N - 1)];
-                for &k in &near[usize::from(d == 0)..] {
-                    for c in 0..3 {
-                        sum[c] += src[line + k * stride][c] * weight;
-                    }
-                }
-            }
-            *cell = sum.map(|v| v / total);
-        }
-    }
-    small
-        .iter()
-        .flat_map(|c| {
-            [
-                c[0].round() as u8,
-                c[1].round() as u8,
-                c[2].round() as u8,
-                255,
-            ]
-        })
-        .collect()
 }
 
 /// Dominant colours: the mean colour (background) and the strongest hue bucket weighted by
@@ -1771,15 +1547,45 @@ mod tests {
         let rgba = vec![255u8; (side as usize) * (side as usize) * 4];
         let bytes = rgba.len();
         let large = side >= LARGE;
-        let px = Pixels::new();
-        px.set_gpu_only(side, side, rgba);
         Some(Decoded {
-            px,
-            blurred: None,
+            px: Pixels::from_rgba(side, side, rgba),
             palette: large.then(Palette::default),
             bytes,
-            lost: Arc::default(),
         })
+    }
+
+    /// Rune drops covers from the graphics card when the window goes still, some of them on
+    /// screen, and draws nothing for a cover until its pixels are there again.
+    #[test]
+    fn a_visible_cover_never_goes_blank_when_the_window_goes_still() {
+        use rune::image::pixels::{Backing, ImageAtlas};
+
+        const SIDE: f32 = SMALL as f32;
+        let png = test_png_1x1([9, 9, 9]);
+        let covers: Vec<Decoded> = (0..4)
+            .map(|_| super::decode_with_options(&png, SMALL, false).unwrap())
+            .collect();
+        let mut gpu = ImageAtlas::default();
+        gpu.set_backing(Backing::Gpu);
+        let show = |gpu: &mut ImageAtlas, covers: &[Decoded]| {
+            let drawn: Vec<bool> = covers
+                .iter()
+                .map(|cover| match gpu.place(&cover.px, [SIDE, SIDE]) {
+                    Some(at) => {
+                        gpu.drain_page_uploads(at.page, false, |_, _, _, _, _| {});
+                        true
+                    }
+                    None => false,
+                })
+                .collect();
+            gpu.end_frame();
+            drawn
+        };
+        assert_eq!(show(&mut gpu, &covers), [true; 4]);
+        // The first covers scroll away, the last one stays, and the window goes still.
+        assert_eq!(show(&mut gpu, &covers[3..]), [true]);
+        gpu.rest();
+        assert_eq!(show(&mut gpu, &covers), [true; 4]);
     }
 
     #[test]
@@ -1890,37 +1696,6 @@ mod tests {
     }
 
     #[test]
-    fn a_cover_whose_file_is_gone_is_fetched_again() {
-        let root = tempfile::tempdir().unwrap();
-        let png = test_png_1x1([9, 9, 9]);
-        let job = |pixels: &Pixels, lost: &Arc<AtomicBool>| super::DiskReloadJob {
-            pixels: pixels.clone(),
-            from: super::Reload {
-                path: root.path().join("gone.img"),
-                url: "https://example.test/a.jpg".into(),
-            },
-            side: 4,
-            lost: lost.clone(),
-        };
-        let (pixels, lost) = (Pixels::new(), Arc::new(AtomicBool::new(false)));
-        job(&pixels, &lost).run(|_| Some(png.clone()));
-        assert_eq!(
-            (pixels.size(), lost.load(Ordering::Acquire)),
-            ((4, 4), false)
-        );
-
-        let mut cache = ArtCache::default();
-        let url = "https://example.test/lost/{w}x{h}.jpg";
-        let decoded = dummy(SMALL).unwrap();
-        let (pixels, lost) = (decoded.px.clone(), decoded.lost.clone());
-        assert!(cache.claim(url, SMALL));
-        cache.finish(url.into(), SMALL, Some(decoded));
-        assert!(!cache.claim(url, SMALL));
-        job(&pixels, &lost).run(|_| None);
-        assert!(cache.claim(url, SMALL), "the cover was never loaded again");
-    }
-
-    #[test]
     fn disk_art_cache_writes_reads_sanitizes_sha256_and_evicts_lru_over_cap() {
         let root = tempfile::tempdir().unwrap();
         let cache_dir = root.path().join("art");
@@ -1946,11 +1721,10 @@ mod tests {
             assert_eq!(file_mode, 0o600);
         }
 
-        let (read_back, read_path) = cache
-            .read_with_path("https://example.test/one/{w}x{h}.jpg?token=x", THUMB)
-            .expect("disk cache hit");
-        assert_eq!(read_back, png);
-        assert_eq!(read_path, p1);
+        assert_eq!(
+            cache.read("https://example.test/one/{w}x{h}.jpg?token=x", THUMB),
+            Some(png.clone())
+        );
 
         // Give p1 and p2 deterministic older mtimes so eviction order (p1 < p2 < p3) never flakes
         // on coarse filesystem clocks.
@@ -2845,27 +2619,6 @@ mod tests {
             )
             .as_deref(),
             Some("https://other.example.test/x.jpg")
-        );
-    }
-
-    #[test]
-    fn blurred_covers_are_smooth_and_keep_their_colours_in_place() {
-        // Red on the left, blue on the right.
-        let side = LARGE as usize;
-        let rgba: Vec<u8> = (0..side * side)
-            .flat_map(|i| match i % side < side / 2 {
-                true => [200, 0, 0, 255],
-                false => [0, 0, 200, 255],
-            })
-            .collect();
-        let out = super::blur(&rgba, side);
-        assert_eq!(out.len(), super::BLUR_SIDE * super::BLUR_SIDE * 4);
-        let row: Vec<&[u8]> = out[..super::BLUR_SIDE * 4].chunks(4).collect();
-        assert_eq!(row[0], [200, 0, 0, 255]);
-        assert_eq!(row[super::BLUR_SIDE - 1], [0, 0, 200, 255]);
-        assert!(
-            row.windows(2).all(|p| p[0][0].abs_diff(p[1][0]) <= 40),
-            "no edge is left"
         );
     }
 }

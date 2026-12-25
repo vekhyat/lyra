@@ -1,11 +1,13 @@
 pkgbase = lyra-bin
 	pkgdesc = Native Linux Apple Music desktop client with lossless ALAC playback
-	pkgver = 0.6.5
+	pkgver = 0.6.6
 	pkgrel = 1
 	url = https://github.com/vekhyat/lyra
 	install = lyra-bin.install
 	arch = x86_64
 	license = MIT
+	license = Apache-2.0
+	license = OFL-1.1
 	depends = pipewire
 	depends = glibc
 	depends = gcc-libs
@@ -20,7 +22,7 @@ pkgbase = lyra-bin
 	conflicts = lyra-git
 	options = !strip
 	options = !debug
-	source_x86_64 = Lyra-0.6.5-x86_64.tar.gz::https://github.com/vekhyat/lyra/releases/download/v0.6.5/Lyra-0.6.5-x86_64.tar.gz
-	sha256sums_x86_64 = 5691a5bfa1c7796f51367671e49874de933b09d7a7b7191ac7ceda75507013bb
+	source_x86_64 = Lyra-0.6.6-x86_64.tar.gz::https://github.com/vekhyat/lyra/releases/download/v0.6.6/Lyra-0.6.6-x86_64.tar.gz
+	sha256sums_x86_64 = 63c16a5b0fdbdc653dcf39b4cccf0ce0bf3b5ef6e1185e9fbb9c91dbe640c40d
 
 pkgname = lyra-bin

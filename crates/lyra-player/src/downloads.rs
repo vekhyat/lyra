@@ -151,7 +151,7 @@ impl NativePlayback {
         };
         let account = self.account_opt();
         let credentials = self.tokens();
-        let wants = wants_for(pref);
+        let wants = wants_for(self.pref_for_output(pref, || false));
         store
             .pin_with_lease(
                 &self.agent,

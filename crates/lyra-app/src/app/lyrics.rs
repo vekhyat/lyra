@@ -153,6 +153,7 @@ impl Lyra {
     pub fn set_fs_panel(&mut self, panel: Panel) {
         self.fs_panel = panel;
         self.lyrics_options_open = false;
+        self.font_menu = None;
         if panel == Panel::Lyrics {
             self.lyric_hand.clear();
             self.lyric_scroll_pending = true;

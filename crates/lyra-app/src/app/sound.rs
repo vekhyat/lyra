@@ -45,6 +45,15 @@ impl Lyra {
 
     pub fn toggle_dolby_atmos(&mut self) {
         self.dolby_atmos = !self.dolby_atmos;
+        self.apply_dolby_atmos();
+    }
+
+    pub fn toggle_atmos_spatial_only(&mut self) {
+        self.atmos_spatial_only = !self.atmos_spatial_only;
+        self.apply_dolby_atmos();
+    }
+
+    fn apply_dolby_atmos(&mut self) {
         self.save_soon();
         self.prefetch();
         // Reopen the session at the same spot so Dolby Atmos applies right away.
@@ -84,11 +93,11 @@ impl Lyra {
         let transition = self.transition_mode;
         let loudness_norm = self.loudness_norm;
         let sing_along = self.sing_along;
-        let vol = (self.volume * 100.0).round() as u8;
+        self.choose_volume();
         self.spawn(
             "restore audio",
             move |be| {
-                let _ = be.playback.set_volume(vol);
+                let _ = be.apply_volume();
                 let _ = be.playback.set_transition_mode(transition);
                 let _ = be.playback.set_loudness_norm(loudness_norm);
                 let _ = be.playback.set_sing_along(sing_along);
@@ -342,6 +351,7 @@ impl Lyra {
             }
         }
         self.save_soon();
+        let play = self.play_seq;
         self.spawn(
             "set output device",
             move |be| {
@@ -349,15 +359,23 @@ impl Lyra {
                 let list = be.playback.output_devices().ok();
                 (res, list)
             },
-            |s, (res, list)| {
+            move |s, (res, list)| {
                 match res {
                     Ok(()) => {
                         s.output_error = None;
                         if let Some(devices) = list {
                             s.output_devices = Load::Ready(devices);
                         }
+                        // The next song may need another rendition here too.
+                        s.prefetch();
                     }
-                    Err(e) => s.output_error = Some(e.to_string()),
+                    Err(e) => {
+                        s.output_error = Some(e.to_string());
+                        // Moving the song reopens it, so it stopped, as after a failed seek.
+                        if play == s.play_seq && s.now.is_some() {
+                            s.fail_playback(Some(e.to_string()));
+                        }
+                    }
                 }
                 true
             },
@@ -671,6 +689,16 @@ mod tests {
         );
         s.set_spatial_audio(SpatialMode::Off);
         assert!(!s.quality.as_ref().unwrap().spatial);
+
+        // "Only with surround or Spatial Audio" plays Lossless in stereo and Atmos on headphones.
+        s.toggle_atmos_spatial_only();
+        assert!(s.quality.as_ref().unwrap().is_lossless());
+        s.set_spatial_audio(SpatialMode::On);
+        assert!(s.quality.as_ref().unwrap().spatial);
+        s.set_spatial_audio(SpatialMode::Off);
+        assert!(s.quality.as_ref().unwrap().is_lossless());
+        s.toggle_atmos_spatial_only();
+        assert!(s.quality.as_ref().unwrap().is_atmos());
 
         // Non-Atmos track falls back to the selected stereo quality.
         s.next();

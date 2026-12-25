@@ -3,6 +3,7 @@
 use rune::{Key, KeyEvent, PointerButton, Tx};
 
 use crate::app::{Lyra, Page, Panel};
+use crate::ui::lyrics_options;
 
 fn is_miniplayer_shortcut(e: &KeyEvent) -> bool {
     if !e.mods.alt || e.mods.shift {
@@ -17,6 +18,10 @@ fn is_miniplayer_shortcut(e: &KeyEvent) -> bool {
 /// even when a button, track row or scroll container currently holds keyboard focus.
 pub fn on_key_capture(s: &mut Lyra, e: &KeyEvent, tx: &mut Tx) -> bool {
     if tx.text_focused() || e.mods.ctrl || e.mods.cmd || e.mods.alt || e.mods.shift {
+        return false;
+    }
+    // In the font menu, Space picks the font.
+    if s.font_menu.is_some_and(|menu| menu.is_shown(s)) {
         return false;
     }
     if matches!(&e.key, Key::Text(t) if t == " ") {
@@ -77,6 +82,10 @@ pub fn on_key(s: &mut Lyra, e: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     let ctrl = e.mods.cmd || e.mods.ctrl;
+    // Keys the open font menu has no use for must not control what is behind it.
+    if e.key != Key::Escape && !ctrl && s.font_menu.is_some_and(|menu| menu.is_shown(s)) {
+        return true;
+    }
     match &e.key {
         Key::Text(t) if t == " " => s.toggle_play(),
         Key::Text(t) if t == "/" && !s.mini.active && !s.has_open_modal() => {
@@ -98,6 +107,11 @@ pub fn on_key(s: &mut Lyra, e: &KeyEvent, tx: &mut Tx) -> bool {
             if t.eq_ignore_ascii_case("l") && !ctrl && !e.mods.alt && !s.has_open_modal() =>
         {
             s.toggle_lyrics(tx);
+        }
+        Key::Text(t) if t.eq_ignore_ascii_case("m") && !ctrl && !e.mods.alt => {
+            if !tx.key_repeat() {
+                s.toggle_mute();
+            }
         }
         Key::Left if ctrl => s.prev(),
         Key::Right if ctrl => s.next(),
@@ -126,7 +140,8 @@ pub fn on_key(s: &mut Lyra, e: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Escape if s.eq_preset_menu_open => s.eq_preset_menu_open = false,
         Key::Escape if s.eq_open => s.close_equalizer(),
         Key::Escape if s.output_picker_open => s.close_output_picker(),
-        Key::Escape if s.lyrics_options_open => s.lyrics_options_open = false,
+        Key::Escape if s.font_menu.is_some_and(|m| m.is_shown(s)) => s.font_menu = None,
+        Key::Escape if lyrics_options::is_shown(s) => s.lyrics_options_open = false,
         Key::Escape if s.quality_popover_open => s.close_quality_popover(),
         Key::Escape if s.mini.active && s.mini.panel != Panel::None => {
             s.toggle_mini_panel(Panel::None, tx);

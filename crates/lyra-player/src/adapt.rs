@@ -67,7 +67,9 @@ const UP_LEAD: Duration = Duration::from_secs(1);
 /// The renditions one play can switch between.
 #[derive(Clone, Debug)]
 pub(crate) struct Renditions {
-    /// What the quality and Dolby Atmos settings ask for.
+    /// The settings when this play was asked for.
+    pub request: PlaybackPref,
+    /// What `request` asks for on the output the song was opened on.
     pub desired: PlaybackPref,
     /// The rendition the catalog lookup found: Atmos, lossless, or AAC when that is all the
     /// song has or all the setting asks for.
@@ -80,11 +82,16 @@ pub(crate) struct Renditions {
 impl Renditions {
     pub fn new(desired: PlaybackPref, want: Want, track: StreamTrack) -> Self {
         Self {
+            request: desired,
             desired,
             want,
             track,
             aac: None,
         }
+    }
+
+    pub fn for_request(self, request: PlaybackPref) -> Self {
+        Self { request, ..self }
     }
 
     fn is_high_bitrate(&self) -> bool {

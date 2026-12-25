@@ -361,6 +361,11 @@ impl Prebuffer {
             }
         }
 
+        // Left alone, it starts as a new song, which looks it up again for this output.
+        if !self.suits_output(&track, desired, target_device.as_deref()) {
+            return Some(Duration::from_secs(1));
+        }
+
         let promoted = if track.is_library_file() {
             self.promote_library_file(generation, &id, desired, track, b_duration)
         } else {
@@ -440,6 +445,22 @@ impl Prebuffer {
         None
     }
 
+    /// The settings the next song was found with.
+    fn request(&self) -> PlaybackPref {
+        lock(&self.resolver.resolved).request
+    }
+
+    /// Whether `next` was picked for the output that plays now. It can differ since the playing
+    /// song started, when the system default moved from headphones to speakers.
+    fn suits_output(&self, next: &Track, desired: PlaybackPref, target: Option<&str>) -> bool {
+        let request = self.request();
+        if !request.needs_output() || next.is_downloaded() || !next.song.atmos() {
+            return true;
+        }
+        let devices = lyra_audio::output_devices_cached(DEVICE_CACHE_TTL).ok();
+        devices.is_none() || CheckedDevices(devices).settle(target, request) == desired
+    }
+
     pub(crate) fn promote_library_file(
         &self,
         generation: u64,
@@ -512,7 +533,7 @@ impl Prebuffer {
             want,
             downloaded,
             sound_check: None,
-            renditions: Renditions::new(desired, want, track),
+            renditions: Renditions::new(desired, want, track).for_request(self.request()),
             download: None,
             layout: ChannelLayout::Stereo,
             cancels: b_cancels,
@@ -599,7 +620,7 @@ impl Prebuffer {
             want: head.want,
             downloaded,
             sound_check,
-            renditions: head.renditions,
+            renditions: head.renditions.for_request(self.request()),
             download: Some(download),
             layout,
             cancels: b_cancels,
@@ -633,7 +654,8 @@ impl Prebuffer {
 
     fn prepare_stream(&self, generation: u64, id: String, desired: PlaybackPref, track: Track) {
         let resolved_want = track_want(&track, desired);
-        let mut renditions = Renditions::new(desired, resolved_want, track);
+        let mut renditions =
+            Renditions::new(desired, resolved_want, track).for_request(self.request());
         let (want, track) = renditions.pick_start(&self.resolver.agent, Meter::global().estimate());
         let Some(media) = track.media.as_ref() else {
             return;

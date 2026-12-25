@@ -9,10 +9,10 @@ use super::{
     CLOSE, DAC, DISPLAY, DOLBY, DOWNLOAD, EXPAND, FORWARD, GRIP, HEADPHONES, HOME, INFINITY, INFO,
     LOCK, LYRICS, MADE, MIC, MINI_SQUARE, MINI_STRIP, MORE, NEXT, NOTE, PAUSE, PIN, PLAY, PLAYLIST,
     PLUS, PREV, QUEUE, RADIO, REPEAT, REPEAT_ONE, SEARCH, SETTINGS, SHUFFLE, SIDEBAR, SLIDERS,
-    SPEAKER, STAR, VIEW_GRID, VIEW_LIST, VOLUME, VOLUME_LOW, WAVE,
+    SPEAKER, STAR, VIEW_GRID, VIEW_LIST, VOLUME, VOLUME_LOW, VOLUME_MUTED, WAVE,
 };
 
-fn all() -> [&'static rune::Icon; 53] {
+fn all() -> [&'static rune::Icon; 54] {
     [
         &AIRPLAY,
         &ALERT,
@@ -46,6 +46,7 @@ fn all() -> [&'static rune::Icon; 53] {
         &QUEUE,
         &VOLUME,
         &VOLUME_LOW,
+        &VOLUME_MUTED,
         &GRIP,
         &MORE,
         &CLOSE,

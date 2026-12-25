@@ -1503,16 +1503,16 @@ impl Playback for MockPlayback {
         t.offset = Duration::from_millis(start_ms);
         t.started = Some(Instant::now());
         t.playing = true;
-        if pref.dolby_atmos && track.traits.atmos {
-            let spatial = match pref.spatial {
-                SpatialMode::On => true,
-                SpatialMode::Off => false,
-                SpatialMode::Auto => {
-                    t.output_device.contains("headphones")
-                        || t.output_device.contains("bluetooth")
-                        || t.output_device.contains("usb")
-                }
-            };
+        let spatial = match pref.spatial {
+            SpatialMode::On => true,
+            SpatialMode::Off => false,
+            SpatialMode::Auto => {
+                t.output_device.contains("headphones")
+                    || t.output_device.contains("bluetooth")
+                    || t.output_device.contains("usb")
+            }
+        };
+        if pref.for_output(spatial).dolby_atmos && track.traits.atmos {
             return Ok(StreamQuality {
                 codec: "atmos".into(),
                 sample_rate: Some(48_000),

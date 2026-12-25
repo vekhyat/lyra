@@ -216,6 +216,7 @@ PAYLOAD_DIR=""
 FETCH_SCRIPT=""
 FAIRPLAY_LOCK=""
 LICENSE_FILE=""
+NOTICES_FILE=""
 REPO_DIR=""
 
 if [ -f "$SCRIPT_DIR/packaging/lyra.desktop" ]; then
@@ -225,6 +226,7 @@ if [ -f "$SCRIPT_DIR/packaging/lyra.desktop" ]; then
     FETCH_SCRIPT="$SCRIPT_DIR/fetch-fairplay-libs.sh"
     FAIRPLAY_LOCK="$SCRIPT_DIR/fairplay-libs.lock"
     LICENSE_FILE="$SCRIPT_DIR/LICENSE"
+    NOTICES_FILE="$SCRIPT_DIR/THIRD_PARTY_NOTICES.md"
 elif [ -f "$SCRIPT_DIR/../packaging/lyra.desktop" ]; then
     # Source checkout layout
     REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -236,6 +238,7 @@ elif [ -f "$SCRIPT_DIR/../packaging/lyra.desktop" ]; then
         FAIRPLAY_LOCK="$REPO_DIR/android/fairplay-libs-aarch64.lock"
     fi
     LICENSE_FILE="$REPO_DIR/LICENSE"
+    NOTICES_FILE="$REPO_DIR/THIRD_PARTY_NOTICES.md"
 else
     die "could not locate packaging/lyra.desktop relative to $SCRIPT_DIR"
 fi
@@ -275,6 +278,9 @@ if [ -f "$FAIRPLAY_LOCK" ]; then
 fi
 if [ -f "$LICENSE_FILE" ]; then
     install -m 644 "$LICENSE_FILE" "$LIB_DIR/LICENSE"
+fi
+if [ -f "$NOTICES_FILE" ]; then
+    install -m 644 "$NOTICES_FILE" "$LIB_DIR/THIRD_PARTY_NOTICES.md"
 fi
 chmod +x "$LIB_DIR/lyra"
 

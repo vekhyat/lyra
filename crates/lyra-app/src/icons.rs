@@ -162,6 +162,11 @@ stroke!(
     "volume-low",
     "M4 9.5H7.5L12 5.5V18.5L7.5 14.5H4ZM15.5 9C16.4 9.8 17 10.8 17 12C17 13.2 16.4 14.2 15.5 15"
 );
+stroke!(
+    VOLUME_MUTED,
+    "volume-muted",
+    "M4 9.5H7.5L12 5.5V18.5L7.5 14.5H4ZM15.5 8.75L22 15.25M22 8.75L15.5 15.25"
+);
 fill!(
     GRIP,
     "grip",

@@ -4,7 +4,8 @@
 //! `real`, [`Backend::real`] is the one place that names `lyra_apple` and `lyra_player`; it
 //! uses exactly the signatures in `crates/README.md`.
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Mutex};
 
 use lyra_core::{Catalog, Credentials, Playback};
 
@@ -13,18 +14,43 @@ pub struct Backend {
     pub catalog: Arc<dyn Catalog>,
     pub playback: Arc<dyn Playback>,
     pub mock: bool,
+    volume: Arc<Volume>,
     #[cfg(feature = "real")]
     apple: Option<lyra_apple::AppleMusic>,
     #[cfg(feature = "real")]
     pub native: Option<Arc<lyra_player::NativePlayback>>,
 }
 
+/// The volume last chosen, in percent. Each change is applied on a thread of its own, and those
+/// can run in any order, so each one applies whatever is chosen by then.
+#[derive(Default)]
+struct Volume {
+    chosen: AtomicU8,
+    applying: Mutex<()>,
+}
+
 impl Backend {
+    pub fn choose_volume(&self, percent: u8) {
+        self.volume.chosen.store(percent, Ordering::Release);
+    }
+
+    /// Blocking: call it on a worker.
+    pub fn apply_volume(&self) -> lyra_core::Result<()> {
+        let _one_at_a_time = self
+            .volume
+            .applying
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        self.playback
+            .set_volume(self.volume.chosen.load(Ordering::Acquire))
+    }
+
     pub fn mock() -> Self {
         Self {
             catalog: Arc::new(lyra_core::mock::MockCatalog::default()),
             playback: Arc::new(lyra_core::mock::MockPlayback::default()),
             mock: true,
+            volume: Arc::default(),
             #[cfg(feature = "real")]
             apple: None,
             #[cfg(feature = "real")]
@@ -51,6 +77,7 @@ impl Backend {
             catalog: Arc::new(apple.clone()),
             playback: native.clone(),
             mock: false,
+            volume: Arc::default(),
             apple: Some(apple),
             native: Some(native),
         }

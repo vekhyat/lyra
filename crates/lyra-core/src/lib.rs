@@ -649,6 +649,9 @@ pub struct PlaybackPref {
     pub dolby_atmos: bool,
     #[serde(default)]
     pub spatial: SpatialMode,
+    /// Ask for Dolby Atmos only while it plays in surround or as binaural Spatial Audio.
+    #[serde(default)]
+    pub spatial_only: bool,
 }
 
 impl PlaybackPref {
@@ -657,6 +660,7 @@ impl PlaybackPref {
             quality,
             dolby_atmos,
             spatial: SpatialMode::Auto,
+            spatial_only: false,
         }
     }
 
@@ -669,7 +673,20 @@ impl PlaybackPref {
             quality,
             dolby_atmos,
             spatial,
+            spatial_only: false,
         }
+    }
+
+    /// Whether what to ask for depends on the output.
+    pub const fn needs_output(self) -> bool {
+        self.dolby_atmos && self.spatial_only
+    }
+
+    /// What to ask for on an output that plays Atmos spatially, or only mixes it to stereo.
+    pub const fn for_output(mut self, spatial: bool) -> Self {
+        self.dolby_atmos &= spatial || !self.spatial_only;
+        self.spatial_only = false;
+        self
     }
 
     /// Whether this preference asks for a rendition above plain stereo AAC (lossless or Atmos).
@@ -684,6 +701,7 @@ impl From<QualityPref> for PlaybackPref {
             quality,
             dolby_atmos: false,
             spatial: SpatialMode::Auto,
+            spatial_only: false,
         }
     }
 }

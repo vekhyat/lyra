@@ -1101,7 +1101,7 @@ mod tests {
             synced: true,
             lines,
         };
-        let style = theme::LYRIC;
+        let style = theme::LyricsFont::Sans.fullscreen_style(false);
         let first = line_heights(&ly, style, 420.0, 24.0);
         for _ in 0..30 {
             let cached = line_heights(&ly, style, 420.0, 24.0);

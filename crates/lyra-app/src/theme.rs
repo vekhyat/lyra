@@ -671,37 +671,42 @@ pub const SMALL_STRONG: TextStyle = TextStyle::new(12.0, 600.0);
 pub const TINY: TextStyle = TextStyle::new(10.5, 520.0);
 pub const NUM: TextStyle = TextStyle::new(12.0, 460.0).features("'tnum' 1");
 pub const NUM_TINY: TextStyle = TextStyle::new(10.5, 500.0).features("'tnum' 1");
-pub const LYRIC: TextStyle = TextStyle::new(32.0, 750.0)
-    .family(LYRICS_SANS)
-    .tracking(-0.5)
-    .lh(42.0);
-pub const LYRIC_DRAWER: TextStyle = TextStyle::new(18.0, 680.0)
-    .family(LYRICS_SANS)
-    .tracking(-0.25)
-    .lh(24.0);
 
 /// Lyra's bundled interface typeface.
 const DEFAULT_SANS: &str = "Inter";
 /// Families behind Rune's mono slot. The interface font setting leaves them alone.
 const DEFAULT_MONO: &str = "ui-monospace";
 /// Sans lyrics name their typeface, so changing the interface font leaves them alone.
-const LYRICS_SANS: Family = Family::Named(DEFAULT_SANS);
+/// Fonts bundled with Lyra (`scripts/build-fonts.sh`). Each has every weight the lyrics settings
+/// can ask for. Letters they lack come from the system.
+const BUNDLED_FONTS: [&[u8]; 8] = [
+    include_bytes!("../assets/fonts/Sans.ttf"),
+    include_bytes!("../assets/fonts/Serif.ttf"),
+    include_bytes!("../assets/fonts/Poetic.ttf"),
+    include_bytes!("../assets/fonts/Editorial.ttf"),
+    include_bytes!("../assets/fonts/Display.ttf"),
+    include_bytes!("../assets/fonts/Script.ttf"),
+    include_bytes!("../assets/fonts/Rounded.ttf"),
+    include_bytes!("../assets/fonts/Mono.ttf"),
+];
 
-/// Serif fallback stack covering macOS (`New York`, `Charter`, `Georgia`) and Linux desktops
-/// (`Playfair Display`, `Lora`, `Merriweather`, `Source Serif 4`, `Noto Serif`, `DejaVu Serif`).
-const LYRICS_SERIF_FAMILIES: &str = "New York, Playfair Display, Lora, Merriweather, Source Serif 4, EB Garamond, Georgia, Charter, Palatino, Noto Serif, Liberation Serif, DejaVu Serif, Nimbus Roman, P052, C059, serif";
-/// Expressive italic serif stack for poetic / liner-notes lyrics.
-const LYRICS_POETIC_FAMILIES: &str = "Playfair Display, Cormorant Garamond, EB Garamond, Lora, Instrument Serif, Georgia, Charter, Source Serif 4, Noto Serif, Liberation Serif, DejaVu Serif, P052, serif";
-/// High-contrast magazine / editorial serif stack (lighter weight, generous tracking).
-const LYRICS_EDITORIAL_FAMILIES: &str = "Cormorant Garamond, Bodoni Moda, Didot, Playfair Display, Libre Baskerville, P052, C059, Source Serif 4, Georgia, Noto Serif, DejaVu Serif, serif";
-/// Punchy geometric display sans stack.
-const LYRICS_DISPLAY_FAMILIES: &str = "SF Pro Display, Inter, Plus Jakarta Sans, Outfit, Space Grotesk, Montserrat, Archivo, URW Gothic, Cantarell, Ubuntu, Noto Sans, sans-serif";
-/// Lyrical handwritten / calligraphic italic stack (`Z003` / `URW Chancery L` ship widely on Linux).
-const LYRICS_SCRIPT_FAMILIES: &str = "Caveat, Dancing Script, Satisfy, Kalam, Pacifico, Snell Roundhand, Apple Chancery, URW Chancery L, Z003, Brush Script MT, Georgia, Noto Serif, serif";
-/// Soft / rounded sans fallback stack covering macOS (`SF Pro Rounded`) and Linux desktops.
-const LYRICS_ROUNDED_FAMILIES: &str = "SF Pro Rounded, Nunito, Quicksand, Fredoka, Rubik, Comfortaa, Varela Round, M PLUS Rounded 1c, URW Gothic, Cantarell, Ubuntu, Noto Sans, DejaVu Sans";
-/// Studio monospace stack prioritizing popular crisp programming/editorial mono faces.
-const LYRICS_MONO_FAMILIES: &str = "JetBrains Mono, Iosevka, Fira Code, Cascadia Code, SF Mono, IBM Plex Mono, Hack, Source Code Pro, DejaVu Sans Mono, monospace";
+/// Makes the bundled fonts available. Call it before the first frame.
+pub fn add_bundled_fonts() {
+    for bytes in BUNDLED_FONTS {
+        rune::text::full_faces::add_static_font(bytes);
+    }
+}
+
+/// Apple Music sets lyrics in SF Pro, which only Apple may distribute. It is used where the
+/// user installed it. Inter's display cut, bundled as `Lyra Sans`, is the closest open font.
+const LYRICS_SANS_FAMILIES: &str = "SF Pro Display, SF Pro, Lyra Sans, Inter";
+const SERIF_FAMILIES: &str = "Lyra Serif, Noto Serif, serif";
+const POETIC_FAMILIES: &str = "Lyra Poetic, Noto Serif, serif";
+const EDITORIAL_FAMILIES: &str = "Lyra Editorial, Noto Serif, serif";
+const DISPLAY_FAMILIES: &str = "Lyra Display, Inter";
+const SCRIPT_FAMILIES: &str = "Lyra Script, Noto Serif, serif";
+const ROUNDED_FAMILIES: &str = "Lyra Rounded, Noto Sans, sans-serif";
+const MONO_FAMILIES: &str = "Lyra Mono, monospace";
 
 /// Maximum length in bytes of a user-entered custom font family or CSS fallback stack.
 pub const MAX_CUSTOM_FONT_NAME_BYTES: usize = 120;
@@ -880,216 +885,50 @@ impl LyricsFont {
         }
     }
 
-    /// Style for the `Aa` specimen glyph in Settings.
-    pub const fn specimen_style(self) -> TextStyle {
+    /// The font at `size` points, as Sans would look at that size. Fonts with smaller letters
+    /// are set larger, so that one lyrics size looks the same in all of them.
+    const fn style(self, size: f32) -> TextStyle {
+        // Scale to match Sans, weight, tracking and line height, the last two in ems.
+        let (families, scale, weight, tracking, lh) = match self {
+            Self::Sans => (LYRICS_SANS_FAMILIES, 1.0, 700.0, -0.015, 1.32),
+            Self::Serif => (SERIF_FAMILIES, 1.1, 640.0, -0.005, 1.3),
+            Self::Italic => (POETIC_FAMILIES, 1.04, 620.0, -0.003, 1.32),
+            Self::Editorial => (EDITORIAL_FAMILIES, 1.28, 500.0, 0.004, 1.3),
+            Self::Display => (DISPLAY_FAMILIES, 1.12, 720.0, -0.015, 1.24),
+            Self::Script => (SCRIPT_FAMILIES, 1.3, 560.0, 0.0, 1.3),
+            Self::Rounded => (ROUNDED_FAMILIES, 1.08, 700.0, 0.0, 1.32),
+            Self::Mono => (MONO_FAMILIES, 0.92, 620.0, -0.01, 1.42),
+            Self::Custom(name) => (name, 1.02, 650.0, -0.005, 1.33),
+        };
+        let size = size * scale;
+        let style = TextStyle::new(size, weight)
+            .family(Family::Named(families))
+            .tracking(size * tracking)
+            .lh(size * lh);
         match self {
-            Self::Sans => TextStyle::new(19.0, 700.0)
-                .family(LYRICS_SANS)
-                .tracking(-0.3)
-                .lh(22.0),
-            Self::Serif => TextStyle::new(20.0, 650.0)
-                .family(Family::Named(LYRICS_SERIF_FAMILIES))
-                .tracking(-0.15)
-                .lh(22.0),
-            Self::Italic => TextStyle::new(20.0, 580.0)
-                .family(Family::Named(LYRICS_POETIC_FAMILIES))
-                .italic()
-                .tracking(-0.1)
-                .lh(22.0),
-            Self::Editorial => TextStyle::new(21.0, 460.0)
-                .family(Family::Named(LYRICS_EDITORIAL_FAMILIES))
-                .tracking(0.3)
-                .lh(22.0),
-            Self::Display => TextStyle::new(19.5, 820.0)
-                .family(Family::Named(LYRICS_DISPLAY_FAMILIES))
-                .tracking(-0.65)
-                .lh(22.0),
-            Self::Script => TextStyle::new(22.0, 560.0)
-                .family(Family::Named(LYRICS_SCRIPT_FAMILIES))
-                .italic()
-                .tracking(0.2)
-                .lh(22.0),
-            Self::Rounded => TextStyle::new(19.0, 680.0)
-                .family(Family::Named(LYRICS_ROUNDED_FAMILIES))
-                .tracking(0.1)
-                .lh(22.0),
-            Self::Mono => TextStyle::new(17.5, 620.0)
-                .family(Family::Named(LYRICS_MONO_FAMILIES))
-                .tracking(-0.2)
-                .lh(22.0),
-            Self::Custom(name) => TextStyle::new(19.5, 640.0)
-                .family(Family::Named(name))
-                .tracking(-0.1)
-                .lh(22.0),
+            Self::Italic => style.italic(),
+            _ => style,
         }
+    }
+
+    /// Style for the font's own name in the font menus.
+    pub const fn menu_style(self) -> TextStyle {
+        self.style(14.0).lh(20.0)
     }
 
     /// Style for the live sample lyric line inside Settings → Appearance.
     pub const fn preview_style(self) -> TextStyle {
-        match self {
-            Self::Sans => TextStyle::new(15.0, 650.0)
-                .family(LYRICS_SANS)
-                .tracking(-0.2)
-                .lh(21.0),
-            Self::Serif => TextStyle::new(15.5, 600.0)
-                .family(Family::Named(LYRICS_SERIF_FAMILIES))
-                .tracking(-0.05)
-                .lh(22.0),
-            Self::Italic => TextStyle::new(15.5, 550.0)
-                .family(Family::Named(LYRICS_POETIC_FAMILIES))
-                .italic()
-                .lh(22.0),
-            Self::Editorial => TextStyle::new(16.5, 460.0)
-                .family(Family::Named(LYRICS_EDITORIAL_FAMILIES))
-                .tracking(0.2)
-                .lh(23.0),
-            Self::Display => TextStyle::new(15.5, 800.0)
-                .family(Family::Named(LYRICS_DISPLAY_FAMILIES))
-                .tracking(-0.45)
-                .lh(21.0),
-            Self::Script => TextStyle::new(18.0, 560.0)
-                .family(Family::Named(LYRICS_SCRIPT_FAMILIES))
-                .italic()
-                .tracking(0.15)
-                .lh(24.0),
-            Self::Rounded => TextStyle::new(15.0, 620.0)
-                .family(Family::Named(LYRICS_ROUNDED_FAMILIES))
-                .tracking(0.1)
-                .lh(21.5),
-            Self::Mono => TextStyle::new(13.5, 560.0)
-                .family(Family::Named(LYRICS_MONO_FAMILIES))
-                .tracking(-0.15)
-                .lh(20.5),
-            Self::Custom(name) => TextStyle::new(15.5, 620.0)
-                .family(Family::Named(name))
-                .tracking(-0.05)
-                .lh(22.0),
-        }
+        self.style(15.5)
     }
 
     /// Style for the Lyrics inspector drawer (and MiniPlayer lyrics panel).
     pub const fn drawer_style(self) -> TextStyle {
-        match self {
-            Self::Sans => LYRIC_DRAWER,
-            Self::Serif => TextStyle::new(18.5, 620.0)
-                .family(Family::Named(LYRICS_SERIF_FAMILIES))
-                .tracking(-0.1)
-                .lh(25.0),
-            Self::Italic => TextStyle::new(18.5, 560.0)
-                .family(Family::Named(LYRICS_POETIC_FAMILIES))
-                .italic()
-                .tracking(-0.05)
-                .lh(25.0),
-            Self::Editorial => TextStyle::new(19.5, 460.0)
-                .family(Family::Named(LYRICS_EDITORIAL_FAMILIES))
-                .tracking(0.25)
-                .lh(26.5),
-            Self::Display => TextStyle::new(18.5, 800.0)
-                .family(Family::Named(LYRICS_DISPLAY_FAMILIES))
-                .tracking(-0.55)
-                .lh(24.0),
-            Self::Script => TextStyle::new(21.0, 560.0)
-                .family(Family::Named(LYRICS_SCRIPT_FAMILIES))
-                .italic()
-                .tracking(0.2)
-                .lh(28.0),
-            Self::Rounded => TextStyle::new(18.0, 640.0)
-                .family(Family::Named(LYRICS_ROUNDED_FAMILIES))
-                .tracking(0.1)
-                .lh(25.0),
-            Self::Mono => TextStyle::new(16.0, 600.0)
-                .family(Family::Named(LYRICS_MONO_FAMILIES))
-                .tracking(-0.2)
-                .lh(23.5),
-            Self::Custom(name) => TextStyle::new(18.5, 630.0)
-                .family(Family::Named(name))
-                .tracking(-0.1)
-                .lh(25.0),
-        }
+        self.style(18.0)
     }
 
     /// Style for full-screen Now Playing lyrics (`compact` for narrow/short windows).
     pub const fn fullscreen_style(self, compact: bool) -> TextStyle {
-        if compact {
-            match self {
-                Self::Sans => TextStyle::new(24.0, 750.0)
-                    .family(LYRICS_SANS)
-                    .tracking(-0.4)
-                    .lh(32.0),
-                Self::Serif => TextStyle::new(25.0, 660.0)
-                    .family(Family::Named(LYRICS_SERIF_FAMILIES))
-                    .tracking(-0.2)
-                    .lh(33.5),
-                Self::Italic => TextStyle::new(25.0, 580.0)
-                    .family(Family::Named(LYRICS_POETIC_FAMILIES))
-                    .italic()
-                    .tracking(-0.1)
-                    .lh(33.5),
-                Self::Editorial => TextStyle::new(26.5, 460.0)
-                    .family(Family::Named(LYRICS_EDITORIAL_FAMILIES))
-                    .tracking(0.25)
-                    .lh(35.0),
-                Self::Display => TextStyle::new(24.5, 820.0)
-                    .family(Family::Named(LYRICS_DISPLAY_FAMILIES))
-                    .tracking(-0.7)
-                    .lh(31.0),
-                Self::Script => TextStyle::new(28.0, 560.0)
-                    .family(Family::Named(LYRICS_SCRIPT_FAMILIES))
-                    .italic()
-                    .tracking(0.2)
-                    .lh(36.0),
-                Self::Rounded => TextStyle::new(24.0, 680.0)
-                    .family(Family::Named(LYRICS_ROUNDED_FAMILIES))
-                    .tracking(0.15)
-                    .lh(33.0),
-                Self::Mono => TextStyle::new(21.0, 620.0)
-                    .family(Family::Named(LYRICS_MONO_FAMILIES))
-                    .tracking(-0.25)
-                    .lh(30.0),
-                Self::Custom(name) => TextStyle::new(24.5, 650.0)
-                    .family(Family::Named(name))
-                    .tracking(-0.15)
-                    .lh(33.0),
-            }
-        } else {
-            match self {
-                Self::Sans => LYRIC,
-                Self::Serif => TextStyle::new(33.0, 680.0)
-                    .family(Family::Named(LYRICS_SERIF_FAMILIES))
-                    .tracking(-0.25)
-                    .lh(44.0),
-                Self::Italic => TextStyle::new(33.0, 600.0)
-                    .family(Family::Named(LYRICS_POETIC_FAMILIES))
-                    .italic()
-                    .tracking(-0.15)
-                    .lh(44.0),
-                Self::Editorial => TextStyle::new(35.0, 460.0)
-                    .family(Family::Named(LYRICS_EDITORIAL_FAMILIES))
-                    .tracking(0.3)
-                    .lh(46.0),
-                Self::Display => TextStyle::new(33.0, 820.0)
-                    .family(Family::Named(LYRICS_DISPLAY_FAMILIES))
-                    .tracking(-0.85)
-                    .lh(40.0),
-                Self::Script => TextStyle::new(37.0, 560.0)
-                    .family(Family::Named(LYRICS_SCRIPT_FAMILIES))
-                    .italic()
-                    .tracking(0.25)
-                    .lh(48.0),
-                Self::Rounded => TextStyle::new(31.5, 700.0)
-                    .family(Family::Named(LYRICS_ROUNDED_FAMILIES))
-                    .tracking(0.2)
-                    .lh(43.0),
-                Self::Mono => TextStyle::new(27.0, 640.0)
-                    .family(Family::Named(LYRICS_MONO_FAMILIES))
-                    .tracking(-0.3)
-                    .lh(39.0),
-                Self::Custom(name) => TextStyle::new(32.5, 660.0)
-                    .family(Family::Named(name))
-                    .tracking(-0.2)
-                    .lh(43.5),
-            }
-        }
+        self.style(if compact { 24.0 } else { 32.0 })
     }
 }
 
@@ -1247,9 +1086,9 @@ impl InterfaceFont {
         match self {
             Self::Default => DEFAULT_SANS,
             Self::System => "sans-serif",
-            Self::Rounded => LYRICS_ROUNDED_FAMILIES,
-            Self::Serif => LYRICS_SERIF_FAMILIES,
-            Self::Mono => LYRICS_MONO_FAMILIES,
+            Self::Rounded => ROUNDED_FAMILIES,
+            Self::Serif => SERIF_FAMILIES,
+            Self::Mono => MONO_FAMILIES,
             Self::Custom(name) => name,
         }
     }
@@ -1263,12 +1102,11 @@ impl InterfaceFont {
         (sans, DEFAULT_MONO)
     }
 
-    /// Style for the `Aa` specimen glyph in Settings.
-    pub const fn specimen_style(self) -> TextStyle {
-        TextStyle::new(19.0, 600.0)
+    /// Style for the font's own name in the font menu.
+    pub const fn menu_style(self) -> TextStyle {
+        TextStyle::new(14.0, 500.0)
             .family(Family::Named(self.family_list()))
-            .tracking(-0.2)
-            .lh(22.0)
+            .lh(20.0)
     }
 }
 
@@ -1680,6 +1518,39 @@ mod tests {
             assert!(weight(LyricsWeight::Light) < weight(LyricsWeight::Default));
             assert!(weight(LyricsWeight::Default) < weight(LyricsWeight::Bold));
             assert!(weight(LyricsWeight::Bold) <= 900.0);
+        }
+    }
+
+    /// Each weight setting changes the letters of every preset, and one size setting gives them
+    /// all about the same height.
+    #[test]
+    fn every_lyrics_preset_has_all_weights_and_matching_sizes() {
+        super::add_bundled_fonts();
+        let ink = |font, weight, text| {
+            let ty = LyricsType {
+                font,
+                weight,
+                ..Default::default()
+            };
+            let [_, _, w, h] = rune::text::ink(text, ty.fullscreen_style(false))
+                .unwrap()
+                .bounds;
+            [w, h]
+        };
+        let [_, sans] = ink(LyricsFont::Sans, LyricsWeight::Default, "x");
+        for font in LyricsFont::OPTIONS {
+            let [light, normal, bold] = [
+                LyricsWeight::Light,
+                LyricsWeight::Default,
+                LyricsWeight::Bold,
+            ]
+            .map(|weight| ink(font, weight, "l")[0]);
+            assert!(
+                light + 0.2 < normal && normal + 0.2 < bold,
+                "{font:?}: {light} {normal} {bold}"
+            );
+            let [_, x] = ink(font, LyricsWeight::Default, "x");
+            assert!((x / sans - 1.0).abs() < 0.12, "{font:?}: {x}, not {sans}");
         }
     }
 
