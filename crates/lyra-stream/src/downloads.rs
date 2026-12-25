@@ -35,9 +35,8 @@ const PLAIN_MEDIA: &str = "media.audio";
 const LEASES_FILE: &str = "leases.json";
 /// Upper bound on a pinned unencrypted library upload (matches `library::MAX_FILE_BYTES`).
 const MAX_PLAIN_BYTES: u64 = 2 << 30;
-/// Conservative validity window for a FairPlay content key cached in Apple's
-/// `mpl_db/kvs.sqlitedb` (4 hours). Apple's Android FairPlay library issues
-/// short-lived streaming leases rather than perpetual offline licenses.
+/// How long a key kept for a download is relied on. Apple's library does not say when one
+/// expires; this is a conservative guess.
 pub const OFFLINE_LEASE_TTL_SECS: u64 = 4 * 60 * 60;
 /// Maximum tolerated backward wall-clock skew when evaluating cached lease timestamps.
 const MAX_CLOCK_SKEW_SECS: u64 = 300;
@@ -47,8 +46,7 @@ const MAX_CLOCK_SKEW_SECS: u64 = 300;
 pub enum OfflineStatus {
     /// Unencrypted uploaded/library file on disk: plays with zero network and no DRM.
     Ready,
-    /// FairPlay-protected catalog track whose content key was warmed into `kvs.sqlitedb`
-    /// within [`OFFLINE_LEASE_TTL_SECS`].
+    /// FairPlay-protected catalog track whose key was kept within [`OFFLINE_LEASE_TTL_SECS`].
     LeaseCached {
         cached_at_unix: u64,
         expires_in_secs: u64,
@@ -68,6 +66,9 @@ impl OfflineStatus {
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct LeaseEntry {
     pub requires_drm: bool,
+    /// When the track's keys were kept. Up to 0.6.5 this was recorded under the field's own
+    /// name without keeping any, so those times do not count.
+    #[serde(rename = "offline_keys_kept_at_unix")]
     pub offline_lease_cached_at_unix: Option<u64>,
 }
 
@@ -371,8 +372,8 @@ impl Store {
         })
     }
 
-    /// Clears cached FairPlay lease timestamps for all DRM tracks (for example when
-    /// `mpl_db/kvs.sqlitedb` was wiped on startup or evicted). Unencrypted library tracks stay `Ready`.
+    /// Clears cached FairPlay lease timestamps for all DRM tracks (when the keys kept
+    /// for them were cleared). Unencrypted library tracks stay `Ready`.
     pub fn clear_drm_leases(&self) -> Result<()> {
         let path = self.root.join(LEASES_FILE);
         if !path.is_file() {
@@ -463,9 +464,8 @@ impl Store {
     }
 
     /// Like [`Self::pin`], invoking `warm_lease` for each pinned FairPlay catalog track so
-    /// the caller can pre-authorize its key into `mpl_db/kvs.sqlitedb` while online and
-    /// return the oldest online acquisition timestamp (`Some(unix_secs)`) to stamp in
-    /// `leases.json`.
+    /// the caller can keep its keys while online and return when the oldest was made
+    /// (`Some(unix_secs)`) to stamp in `leases.json`.
     pub fn pin_with_lease(
         &self,
         agent: &ureq::Agent,

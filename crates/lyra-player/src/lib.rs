@@ -908,8 +908,8 @@ impl NativePlayback {
         Self::new_with_offline(false)
     }
 
-    /// Like [`Self::new`], initializing Offline Mode and preserving `mpl_db/kvs.sqlitedb`
-    /// when Offline Mode is enabled or fresh cached FairPlay leases exist on disk.
+    /// Like [`Self::new`], initializing Offline Mode and leaving the keys kept for downloads
+    /// in place when it is on or some of them are recent.
     pub fn new_with_offline(offline_mode: bool) -> Self {
         let store = downloads::system_store();
         let preserve = downloads::startup_preserve_key_store(store.as_ref(), offline_mode);
@@ -2461,6 +2461,10 @@ impl Playback for NativePlayback {
         self.stop()?;
         self.forget_resolved();
         let signed_out = self.account()?.sign_out();
+        if let Some(store) = &self.store {
+            // The keys of the downloads went with the account.
+            let _ = store.clear_drm_leases();
+        }
         // Also cancel anything played or prefetched while the account was signing out.
         self.stop()?;
         self.forget_resolved();

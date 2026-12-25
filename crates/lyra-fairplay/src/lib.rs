@@ -280,19 +280,11 @@ impl Canceller {
     }
 }
 
-fn now_unix_secs() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
-}
-
 struct KeyCacheEntry {
     adam: String,
     uri: String,
     ctx: KeyContext,
     used: u64,
-    /// Unix timestamp (seconds) when this key was opened online (`None` when opened offline).
-    online_acquired_at_unix: Option<u64>,
 }
 
 /// Contiguous zero-alloc-on-hit key cache (capped at [`MAX_CACHED_KEYS`]) with LRU
@@ -310,36 +302,22 @@ impl KeyCache {
             .position(|e| e.adam == adam && e.uri == uri)
     }
 
-    fn get(&mut self, adam: &str, uri: &str) -> Option<(KeyContext, Option<u64>)> {
+    fn get(&mut self, adam: &str, uri: &str) -> Option<KeyContext> {
         let i = self.find(adam, uri)?;
         self.clock += 1;
         self.entries[i].used = self.clock;
-        Some((self.entries[i].ctx, self.entries[i].online_acquired_at_unix))
+        Some(self.entries[i].ctx)
     }
 
     fn contains(&self, adam: &str, uri: &str) -> bool {
         self.find(adam, uri).is_some()
     }
 
-    fn online_acquired_at(&self, adam: &str, uri: &str) -> Option<Option<u64>> {
-        let i = self.find(adam, uri)?;
-        Some(self.entries[i].online_acquired_at_unix)
-    }
-
-    fn insert(
-        &mut self,
-        adam: String,
-        uri: String,
-        ctx: KeyContext,
-        online_acquired_at_unix: Option<u64>,
-    ) {
+    fn insert(&mut self, adam: String, uri: String, ctx: KeyContext) {
         self.clock += 1;
         if let Some(i) = self.find(&adam, &uri) {
             self.entries[i].ctx = ctx;
             self.entries[i].used = self.clock;
-            if online_acquired_at_unix.is_some() {
-                self.entries[i].online_acquired_at_unix = online_acquired_at_unix;
-            }
             return;
         }
         if self.entries.len() >= MAX_CACHED_KEYS
@@ -357,14 +335,7 @@ impl KeyCache {
             uri,
             ctx,
             used: self.clock,
-            online_acquired_at_unix,
         });
-    }
-
-    fn remove(&mut self, adam: &str, uri: &str) {
-        if let Some(i) = self.find(adam, uri) {
-            self.entries.swap_remove(i);
-        }
     }
 
     fn evict_stale(&mut self, stale_epoch: c_uint) {
@@ -528,35 +499,8 @@ impl WarmWorker {
 pub(crate) struct StartOptions {
     /// Start in Offline Mode: avoid network lease/token calls and fail fast on missing keys.
     pub(crate) offline_mode: bool,
-    /// Preserve `mpl_db/kvs.sqlitedb` across startup so cached FairPlay leases can decrypt
-    /// pinned downloads offline until they expire.
+    /// Leave the keys kept for downloads in place across startup.
     pub(crate) preserve_key_store: bool,
-}
-
-/// Outcome of [`FairPlay::warm_key_sync_fresh`], carrying the Unix timestamp (seconds)
-/// when the key was actually acquired online so callers can stamp accurate offline leases
-/// without falsely extending aged in-memory keys or refusing valid downloads whose keys
-/// were already warmed online during playback.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WarmKeyResult {
-    /// A fresh online FairPlay key acquisition succeeded at the given Unix timestamp.
-    AcquiredFresh(u64),
-    /// An existing in-memory cached key was reused; contains `Some(unix_secs)` if that key
-    /// was acquired online earlier in this session, or `None` if it was opened offline.
-    ReusedInMemory(Option<u64>),
-    /// Key acquisition failed (offline or rejected by FairPlay).
-    Failed,
-}
-
-impl WarmKeyResult {
-    /// Returns the Unix timestamp (seconds) when this key was acquired online, if known.
-    pub const fn online_acquired_at_unix(self) -> Option<u64> {
-        match self {
-            Self::AcquiredFresh(ts) => Some(ts),
-            Self::ReusedInMemory(ts) => ts,
-            Self::Failed => None,
-        }
-    }
 }
 
 type EvictionCallback = Arc<dyn Fn() + Send + Sync>;
@@ -626,50 +570,39 @@ impl FairPlay {
         self.offline_mode.load(Ordering::Acquire)
     }
 
-    /// Synchronously opens `(adam_id, key_uri)` on an [`FFI_STACK_SIZE`] thread so Apple's
-    /// `SVFootHillSessionCtrl::getPersistentKey` caches the lease in `mpl_db/kvs.sqlitedb`.
-    /// Reports whether a fresh online key acquisition actually ran ([`WarmKeyResult::AcquiredFresh`]) vs reusing an already-in-memory cached key
-    /// ([`WarmKeyResult::ReusedInMemory`]) along with the key's original online acquisition time.
-    ///
-    /// When online, an expired (>= 4h) or offline-opened (`None`) non-prefetch track key is
-    /// dropped from the in-memory cache and re-opened so briefly disabling Offline Mode actually
-    /// refreshes stale offline leases.
-    pub fn warm_key_sync_fresh(&self, adam_id: &str, key_uri: &str) -> WarmKeyResult {
-        const OFFLINE_LEASE_TTL_SECS: u64 = 4 * 60 * 60;
-        if adam_id.as_bytes().contains(&0) || key_uri.as_bytes().contains(&0) {
-            return WarmKeyResult::Failed;
-        }
-        let is_prefetch = adam_id == "0" && key_uri.eq_ignore_ascii_case(PREFETCH_KEY_STR);
-        {
-            let mut keys = lock(&self.keys);
-            if let Some(online_ts) = keys.online_acquired_at(adam_id, key_uri) {
-                let needs_online_refresh = !is_prefetch
-                    && !self.offline_mode()
-                    && online_ts.is_none_or(|ts| {
-                        now_unix_secs().saturating_sub(ts) >= OFFLINE_LEASE_TTL_SECS
-                    });
-                if !needs_online_refresh {
-                    return WarmKeyResult::ReusedInMemory(online_ts);
-                }
-                keys.remove(adam_id, key_uri);
-            }
-        }
+    /// Has Apple's library make a key for `(adam_id, key_uri)` that also opens without a
+    /// connection, and keeps it on disk until sign-out. When the kept key was made, in Unix
+    /// seconds; `None` in Offline Mode or when Apple gives none.
+    pub fn save_key(&self, adam_id: &str, key_uri: &str) -> Option<u64> {
         if self.offline_mode() {
-            return WarmKeyResult::Failed;
+            return None;
         }
-        let cancel = Canceller::default();
-        run_ffi(true, "lyra-fairplay-warm-sync", || {
-            Ok(match self.open_key_str(adam_id, key_uri, &cancel) {
-                Ok((_, Some(ts), true)) => WarmKeyResult::AcquiredFresh(ts),
-                Ok((_, ts, false)) => WarmKeyResult::ReusedInMemory(ts),
-                Ok((_, None, true)) | Err(_) => WarmKeyResult::Failed,
-            })
+        let (adam, uri) = (CString::new(adam_id).ok()?, CString::new(key_uri).ok()?);
+        run_ffi(true, "lyra-fairplay-save-key", || {
+            let mut delays = OPEN_KEY_RETRY_DELAYS.iter();
+            loop {
+                let made_at = match self.ffi.enter() {
+                    // Offline Mode may have come on during a pause.
+                    _ if self.offline_mode() => return Ok(None),
+                    // SAFETY: both strings outlive the call.
+                    Some(_in) => unsafe { (self.api.hybris_save_key)(adam.as_ptr(), uri.as_ptr()) },
+                    None => 0,
+                };
+                if made_at != 0 {
+                    return Ok(Some(made_at));
+                }
+                match delays.next() {
+                    Some(&delay) => thread::sleep(delay),
+                    None => return Ok(None),
+                }
+            }
         })
-        .unwrap_or(WarmKeyResult::Failed)
+        .ok()
+        .flatten()
     }
 
-    /// Registers a callback invoked whenever [`Self::clear_stale_key_store`] evicts `kvs.sqlitedb`
-    /// (for example so `lyra-player` can clear `leases.json` in lockstep).
+    /// Registers a callback invoked whenever [`Self::clear_stale_key_store`] clears the key
+    /// store (for example so `lyra-player` can clear `leases.json` in lockstep).
     pub fn set_on_key_store_evicted(&self, cb: impl Fn() + Send + Sync + 'static) {
         self.set_on_key_store_evicted_arc(Arc::new(cb));
     }
@@ -678,16 +611,17 @@ impl FairPlay {
         *lock(&self.on_key_store_evicted) = Some(cb);
     }
 
-    /// Number of times `kvs.sqlitedb` was evicted during this session.
+    /// Number of times the key store was cleared during this session.
     pub fn key_store_evictions(&self) -> u64 {
         self.eviction_count.load(Ordering::Acquire)
     }
 
-    /// Clears stale cached keys from `mpl_db/kvs.sqlitedb`, evicts the in-memory key cache,
+    /// Clears the key store and the keys kept for downloads, evicts the in-memory key cache,
     /// resets Apple's FootHill contexts, and invokes any registered eviction callback so
     /// downstream lease metadata (`leases.json`) is cleared in lockstep.
     pub fn clear_stale_key_store(&self) -> Result<(), Error> {
         lock(&self.keys).clear();
+        session::clear_offline_keys(&self.base_dir);
         session::clear_key_store(&self.base_dir)?;
         if let Some(_in) = self.ffi.enter() {
             let _ = self.ffi_worker.run("lyra-fairplay-reset", || {
@@ -788,11 +722,7 @@ impl FairPlay {
     /// transient FPS failures (`Invalid CKC`, lease recovery in progress). Gives up at
     /// once while a sign-in owns the library.
     ///
-    /// Returns `(context, online_acquired_at_unix, acquired_fresh)` where `acquired_fresh` is
-    /// `true` only when a fresh online key open succeeded (never `true` for an in-memory cache
-    /// hit or offline lookup) and `online_acquired_at_unix` records the Unix timestamp when the
-    /// key was obtained online.
-    /// Never wipes `kvs.sqlitedb` on a generic failed key open (e.g. unavailable track or
+    /// Never clears the key store on a generic failed key open (e.g. unavailable track or
     /// dropped network); key store eviction happens ONLY on a confirmed online FairPlay decrypt
     /// rejection in [`Decryptor::decrypt`].
     fn open_key_str(
@@ -800,9 +730,9 @@ impl FairPlay {
         adam: &str,
         uri: &str,
         cancel: &Canceller,
-    ) -> Result<(KeyContext, Option<u64>, bool), KeyFailure> {
-        if let Some((ctx, online_ts)) = lock(&self.keys).get(adam, uri) {
-            return Ok((ctx, online_ts, false));
+    ) -> Result<KeyContext, KeyFailure> {
+        if let Some(ctx) = lock(&self.keys).get(adam, uri) {
+            return Ok(ctx);
         }
         let (Ok(adam_c), Ok(uri_c)) = (CString::new(adam), CString::new(uri)) else {
             return Err(KeyFailure::Failed);
@@ -839,8 +769,8 @@ impl FairPlay {
             if cancel.is_cancelled() {
                 return Err(KeyFailure::Cancelled);
             }
-            if let Some((ctx, online_ts)) = lock(&self.keys).get(adam, uri) {
-                return Ok((ctx, online_ts, false));
+            if let Some(ctx) = lock(&self.keys).get(adam, uri) {
+                return Ok(ctx);
             }
             if begun.elapsed() >= OPEN_KEY_BUDGET {
                 break;
@@ -852,9 +782,8 @@ impl FairPlay {
             };
             if let Some(handle) = NonNull::new(handle) {
                 let ctx = KeyContext { handle, epoch };
-                let online_ts = (!offline).then(now_unix_secs);
-                lock(&self.keys).insert(adam.to_owned(), uri.to_owned(), ctx, online_ts);
-                return Ok((ctx, online_ts, !offline));
+                lock(&self.keys).insert(adam.to_owned(), uri.to_owned(), ctx);
+                return Ok(ctx);
             }
         }
         Err(KeyFailure::Failed)
@@ -884,7 +813,10 @@ impl FairPlay {
         let _owner = self.ffi.enter_sign_in();
         // Dropped before `_owner`: no code request finds this sign-in's answerer afterwards.
         let _ask = AskGuard::install(ask);
-        fairplay_init(self.api, paths, device_info, Some(login))
+        fairplay_init(self.api, paths, device_info, Some(login))?;
+        // They may be another account's.
+        session::clear_offline_keys(&self.base_dir);
+        Ok(())
     }
 }
 
@@ -984,6 +916,9 @@ pub(crate) fn start_session(
     run_ffi(spawn_ffi, "lyra-fairplay-init", || {
         init(api, paths, &device_info, login, offline_only)
     })?;
+    if login.is_some() {
+        session::clear_offline_keys(&paths.base_dir);
+    }
     log::info!(
         "FairPlay ready via Android libraries ({}) in {:?}",
         paths.lib64_dir.display(),
@@ -1228,7 +1163,7 @@ impl lyra_stream::SampleDecryptor for Decryptor {
             }
         }
         self.key = None;
-        let (ctx, _, _) = self
+        let ctx = self
             .fairplay
             .open_key_str(adam_id, key_uri, &self.cancel)
             .map_err(|e| {

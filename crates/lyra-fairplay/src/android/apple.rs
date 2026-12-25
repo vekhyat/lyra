@@ -140,6 +140,8 @@ apple! {
     foothill_instance = "_ZN21SVFootHillSessionCtrl8instanceEv": fn() -> P;
     foothill_reset = "_ZN21SVFootHillSessionCtrl16resetAllContextsEv": fn(P);
     foothill_persistent_key = "_ZN21SVFootHillSessionCtrl16getPersistentKeyERKNSt6__ndk112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEES8_S8_S8_S8_S8_S8_S8_": fn(*mut SharedPtr, P, Str, Str, Str, Str, Str, Str, Str, Str);
+    foothill_restore_key = "_ZN21SVFootHillSessionCtrl15generateMovieIdERKNSt6__ndk112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEES8_S8_S8_S8_": fn(P, Str, Str, Str, Str, Str);
+    key_is_offline = "_ZNK14SVFootHillPKey12isOfflineKeyEv": fn(P) -> u8;
     foothill_decrypt_context = "_ZN21SVFootHillSessionCtrl14decryptContextERKNSt6__ndk112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEERKN11SVDecryptor15SVDecryptorTypeERKb": fn(*mut SharedPtr, P, P, *const c_int, *const u8);
     context_kd = "_ZNK18SVFootHillPContext9kdContextEv": fn(P) -> *const P;
     decrypt_sample = "NfcRKVnxuKZy04KWbdFu71Ou": fn(P, u32, *mut u8, *mut u8, usize) -> c_long;

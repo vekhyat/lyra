@@ -586,6 +586,13 @@ impl Prebuffer {
         if let Some(warmup) = head.warmup {
             b_cancels.add(warmup);
         }
+        if downloaded && !self.resolver.offline_mode.load(Ordering::Acquire) {
+            crate::downloads::refresh_download_lease_async(
+                self.resolver.store.clone(),
+                fairplay,
+                head.track,
+            );
+        }
         Some(PromotedOpened {
             decoder,
             quality,

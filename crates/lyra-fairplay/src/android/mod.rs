@@ -171,6 +171,7 @@ pub fn api() -> ffi::Api {
         hybris_last_error,
         hybris_open_kd_ctx_from_uri,
         hybris_backend_decrypt,
+        hybris_save_key,
         hybris_get_m3u8: Some(hybris_get_m3u8),
         hybris_free_string: Some(hybris_free_string),
     }
@@ -322,6 +323,18 @@ unsafe extern "C" fn hybris_open_kd_ctx_from_uri(
             unsafe { epoch.write(generation) };
         }
         handle as *mut c_void
+    })
+}
+
+/// Keeps the key for `uri` on disk for offline playback. When that key was made, in Unix
+/// seconds, or 0.
+unsafe extern "C" fn hybris_save_key(adam: *const c_char, uri: *const c_char) -> u64 {
+    boundary("key save", 0, || {
+        // SAFETY: the host passes NULL or NUL-terminated strings valid for the call.
+        let (Some(adam), Some(uri)) = (unsafe { (borrow(adam), borrow(uri)) }) else {
+            return 0;
+        };
+        client().and_then(|c| c.save_key(adam, uri)).unwrap_or(0)
     })
 }
 

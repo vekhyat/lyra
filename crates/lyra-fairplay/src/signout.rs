@@ -111,6 +111,7 @@ pub(crate) fn mark_pending(dir: &Path, scope: Scope) -> io::Result<()> {
 fn account_files(dir: &Path) -> Vec<PathBuf> {
     let mut paths: Vec<PathBuf> = [
         "mpl_db",
+        crate::session::OFFLINE_KEYS,
         "STOREFRONT_ID",
         "MUSIC_TOKEN",
         "drm-state",
@@ -157,6 +158,7 @@ fn remove_all(path: &Path) -> io::Result<()> {
 
 /// Removes a scope's files. Every file is tried; the first error is returned.
 fn delete_scope(dir: &Path, scope: Scope) -> io::Result<()> {
+    let _keys = crate::session::lock_offline_keys();
     let mut paths = account_files(dir);
     if scope == Scope::Device {
         paths.extend(device_files(dir));
@@ -233,6 +235,7 @@ mod tests {
         fs::create_dir_all(dir.join("mpl_db")).unwrap();
         for name in [
             "mpl_db/accounts.sqlitedb",
+            "offline-keys",
             "STOREFRONT_ID",
             "MUSIC_TOKEN",
             "drm-state",
@@ -256,6 +259,20 @@ mod tests {
     }
 
     #[test]
+    fn a_late_key_does_not_survive_a_sign_out() {
+        use crate::session::{OFFLINE_KEYS, keep_offline_key};
+        let t = TempDir::new("signout-late-key");
+        let now = SystemTime::now();
+        fs::write(t.0.join(crate::session::SESSION_READY), b"1").unwrap();
+        keep_offline_key(&t.0, "42", b"key", now).unwrap();
+        mark_pending(&t.0, Scope::Account).unwrap();
+        assert!(keep_offline_key(&t.0, "43", b"key", now).is_err());
+        complete(&t.0).unwrap();
+        assert!(keep_offline_key(&t.0, "44", b"key", now).is_err());
+        assert!(!exists(&t.0, OFFLINE_KEYS));
+    }
+
+    #[test]
     fn account_sign_out_keeps_the_device() {
         let t = TempDir::new("signout-account");
         session(&t.0);
@@ -266,6 +283,7 @@ mod tests {
         assert_eq!(complete(&t.0).unwrap(), Some(Scope::Account));
         let gone = [
             "mpl_db",
+            "offline-keys",
             "STOREFRONT_ID",
             "MUSIC_TOKEN",
             "drm-state",

@@ -584,6 +584,8 @@ impl Lyra {
                 self.settings.password = SecretInput::empty().single_line();
                 self.leave_code_step();
                 self.refresh_lossless();
+                // The sign-in took the keys of downloads with it.
+                self.refresh_downloads();
                 // A web session already serving the library stays; otherwise this sign-in
                 // becomes it.
                 if !self.settings.creds.signed_in() {

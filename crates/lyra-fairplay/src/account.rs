@@ -294,8 +294,8 @@ impl Account {
         Self::new_with_options(paths, false, false)
     }
 
-    /// Like [`Account::new`], configuring offline mode and whether startup preserves
-    /// `mpl_db/kvs.sqlitedb` so cached FairPlay leases can decrypt downloaded tracks offline.
+    /// Like [`Account::new`], configuring offline mode and whether startup leaves
+    /// the keys kept for downloads in place.
     pub fn new_with_options(
         paths: Paths,
         offline_mode: bool,
@@ -364,7 +364,7 @@ impl Account {
         self.inner.offline_mode.load(Ordering::Acquire)
     }
 
-    /// Registers a callback invoked whenever the active FairPlay session evicts `kvs.sqlitedb`
+    /// Registers a callback invoked whenever the active FairPlay session clears the key store
     /// (persisting across startup/restore so `leases.json` stays synchronized with the key store).
     pub fn set_on_key_store_evicted(&self, cb: impl Fn() + Send + Sync + 'static) {
         let cb: EvictionCallback = Arc::new(cb);
@@ -794,8 +794,13 @@ impl Inner {
                     log::warn!("could not write the session-ready marker: {e}");
                 }
                 signin::note_outcome(self.base(), true, None);
+                let cb = lock(&self.on_key_store_evicted).clone();
+                if let Some(cb) = &cb {
+                    // The keys kept for downloads were the previous account's.
+                    cb();
+                }
                 if let Some(fp) = fairplay {
-                    if let Some(cb) = lock(&self.on_key_store_evicted).clone() {
+                    if let Some(cb) = cb {
                         fp.set_on_key_store_evicted_arc(cb);
                     }
                     st.fairplay = Some(fp);
@@ -1277,6 +1282,24 @@ mod tests {
             a.inner.lock().held.is_none()
         });
         assert_eq!(a.resend_code(), failed(NO_STORED_SIGN_IN));
+    }
+
+    #[test]
+    fn a_sign_in_reports_that_the_keys_of_downloads_are_gone() {
+        let t = TempDir::new("acct-keys-gone");
+        let (a, _) = account(&t, fast(), |login, _| match login {
+            Some((login, _)) if login.email.expose() == EMAIL => Ok(None),
+            _ => Err(Error::Native("no".into())),
+        });
+        let reports = Arc::new(AtomicUsize::new(0));
+        let seen = reports.clone();
+        a.set_on_key_store_evicted(move || {
+            seen.fetch_add(1, Ordering::SeqCst);
+        });
+        assert_ne!(a.sign_in("other@example.com", PASSWORD), DrmAuthStep::Done);
+        assert_eq!(reports.load(Ordering::SeqCst), 0);
+        assert_eq!(a.sign_in(EMAIL, PASSWORD), DrmAuthStep::Done);
+        assert_eq!(reports.load(Ordering::SeqCst), 1);
     }
 
     #[test]

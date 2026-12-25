@@ -6,8 +6,10 @@ use super::abi::{
 };
 use super::apple::Apple;
 use super::{guarded, recovery};
+use crate::session::{OFFLINE_KEYS, keep_offline_key};
 use crate::{PREFETCH_KEY, lock};
 use lyra_stream::hls::FILE_KEY;
+use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_int, c_long, c_uint, c_ulong, c_void};
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
@@ -15,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 type P = *mut c_void;
 
@@ -28,6 +30,10 @@ const SUBMIT: c_int = 2;
 const SAMPLE_SELECTOR: u32 = 5;
 /// The 9-field device string used when none was saved.
 const DEFAULT_DEVICE: &str = "Music/4.9/Android/10/Samsung S9/7663313/en-US/en-US/dc28071e981c439e";
+const KEY_FORMAT: &CStr = c"com.apple.streamingkeydelivery";
+const KEY_VERSION: &CStr = c"1";
+/// How old a key may be to be kept for offline playback without asking for a new one.
+const RECENT_KEY: Duration = Duration::from_secs(60 * 60);
 const KEY_SERVER: &CStr = c"https://play.itunes.apple.com/WebObjects/MZPlay.woa/music/fps";
 const BUNDLE_VERSION: &CStr = c"Music/4.9 Android/10 model/Samsung S9 build/7663313 (dt:66)";
 
@@ -88,8 +94,8 @@ pub fn last_error() -> *const c_char {
 pub struct Config<'a> {
     pub base_dir: &'a Path,
     pub device_info: &'a str,
-    /// When true, avoid network lease/token calls at startup and attempt cached key lookups
-    /// from `mpl_db/kvs.sqlitedb` without blocking on lease recovery.
+    /// When true, avoid network lease/token calls at startup and open keys kept for
+    /// downloads without blocking on lease recovery.
     pub offline_only: bool,
 }
 
@@ -105,12 +111,14 @@ pub struct Client {
     base_dir: PathBuf,
     /// The subscription allows downloads: playlists come from a purchase request.
     download_method: AtomicBool,
-    /// Offline Mode: skip network lease refreshes and try cached `kvs.sqlitedb` keys directly.
+    /// Offline Mode: skip network lease refreshes and open keys kept for downloads.
     offline_mode: AtomicBool,
     /// Whether `SVPlaybackLeaseManager::requestLease` has been run online at least once.
     lease_requested: AtomicBool,
     /// The shared prefetch key context (adam "0").
     prefetch: Mutex<Option<usize>>,
+    /// The persistent keys Apple made lately, by [`saved_key_name`], and when.
+    made_keys: Mutex<HashMap<String, (SystemTime, String)>>,
     /// Serializes calls into Apple's FairPlay code: key opens, decrypts, playlist requests
     /// and the lease refresh, which frees every key context.
     calls: Mutex<()>,
@@ -198,6 +206,7 @@ impl Client {
             offline_mode: AtomicBool::new(offline_only),
             lease_requested: AtomicBool::new(!offline_only),
             prefetch: Mutex::new(None),
+            made_keys: Mutex::default(),
             calls: Mutex::new(()),
             epoch: AtomicU32::new(0),
             tokens: Mutex::new(()),
@@ -270,6 +279,7 @@ impl Client {
         let _tokens = lock(&self.tokens);
         self.tokens_saved.store(false, Ordering::Relaxed);
         self.run_login(user, password)?;
+        lock(&self.made_keys).clear();
         let tokens = save_err(self.fetch_tokens(false))?;
         save_err(self.save_tokens(&tokens))?;
         self.download_method
@@ -419,8 +429,8 @@ impl Client {
         }
     }
 
-    /// Drops Apple's in-memory FootHill key contexts and advances the epoch so stale keys
-    /// loaded from a preserved `kvs.sqlitedb` are re-authorized cleanly online.
+    /// Drops Apple's in-memory FootHill key contexts and advances the epoch so stale
+    /// keys are re-authorized cleanly online.
     pub fn reset_key_contexts(&self) {
         let _calls = lock(&self.calls);
         self.epoch.fetch_add(1, Ordering::SeqCst);
@@ -672,24 +682,20 @@ impl Client {
         })
     }
 
-    /// The key context for (adam, key URI): from Apple's persistent key, then decryptContext.
-    /// adam "0" is the shared prefetch key and is cached. Call under `calls`.
-    fn key_context(&self, adam: &CStr, uri: &CStr) -> Option<usize> {
-        let prefetch = adam.to_bytes() == b"0";
-        if prefetch && let Some(ctx) = *lock(&self.prefetch) {
-            return Some(ctx);
-        }
+    /// Apple's persistent key for (adam, key URI), whose first member is the key as text. Call
+    /// under `calls`. Remembers it for [`Self::save_key`].
+    fn request_key(&self, adam: &CStr, uri: &CStr) -> Option<SharedPtr> {
         let a = self.apple;
         let (id, key_uri, format, version, server, protocol, cert) = (
             s(adam),
             s(uri),
-            s(c"com.apple.streamingkeydelivery"),
-            s(c"1"),
+            s(KEY_FORMAT),
+            s(KEY_VERSION),
             s(KEY_SERVER),
             s(c"simplified"),
             s(super::FAIRPLAY_CERT),
         );
-        let ctx = call("key request", || {
+        call("key request", || {
             let mut key = SharedPtr::NULL;
             // SAFETY: the FootHill session lives for the process; strings live through the call.
             unsafe {
@@ -706,17 +712,38 @@ impl Client {
                     cert.as_raw(),
                 );
             }
-            if key.is_null() {
-                return ptr::null_mut();
+            key
+        })
+        .ok()
+        .filter(|key| !key.is_null())
+        .inspect(|key| {
+            // SAFETY: a live SVFootHillPKey, whose first member is a string.
+            let (offline, text) = unsafe {
+                (
+                    (a.key_is_offline)(key.obj) != 0,
+                    read_string(key.obj.cast()),
+                )
+            };
+            let mut made = lock(&self.made_keys);
+            made.retain(|_, (at, _)| is_recent(*at));
+            if offline && !text.is_empty() {
+                made.insert(saved_key_name(adam, uri), (SystemTime::now(), text));
             }
+        })
+    }
+
+    /// The key context of a persistent key this session knows. Call under `calls`.
+    fn decrypt_context(&self, key: P) -> Option<usize> {
+        let a = self.apple;
+        let ctx = call("key context", || {
             let mut context = SharedPtr::NULL;
-            // SAFETY: a live persistent key; both shared pointers are kept (never released),
-            // so the key context stays valid until a lease refresh resets it.
+            // SAFETY: a live key as text; the context is kept (never released), so it stays
+            // valid until a lease refresh resets it.
             unsafe {
                 a.call_foothill_decrypt_context(
                     &mut context,
                     self.foothill,
-                    key.obj,
+                    key,
                     ptr::null(),
                     ptr::null(),
                 );
@@ -726,13 +753,90 @@ impl Client {
                     *(a.context_kd)(context.obj)
                 }
             }
-        })
-        .ok()
-        .filter(|c| !c.is_null())? as usize;
+        });
+        ctx.ok().filter(|c| !c.is_null()).map(|c| c as usize)
+    }
+
+    /// The key context for (adam, key URI), from a key Apple gives now.
+    /// adam "0" is the shared prefetch key and is cached. Call under `calls`.
+    fn key_context(&self, adam: &CStr, uri: &CStr) -> Option<usize> {
+        let prefetch = adam.to_bytes() == b"0";
+        if prefetch && let Some(ctx) = *lock(&self.prefetch) {
+            return Some(ctx);
+        }
+        let ctx = self.decrypt_context(self.request_key(adam, uri)?.obj)?;
         if prefetch {
             *lock(&self.prefetch) = Some(ctx);
         }
         Some(ctx)
+    }
+
+    /// Keeps the key for (adam, key URI) on disk, so that a download plays without a
+    /// connection. When the kept key was made, in Unix seconds.
+    pub fn save_key(&self, adam: &CStr, uri: &CStr) -> Option<u64> {
+        if uri.to_bytes().starts_with(FILE_KEY.as_bytes()) {
+            // An `.m4p` file's key URI is its license.
+            return Some(unix_secs(SystemTime::now()));
+        }
+        let name = saved_key_name(adam, uri);
+        let path = self.base_dir.join(OFFLINE_KEYS).join(&name);
+        // Every download needs the prefetch key: keeping it once does for an album.
+        if let Ok(saved) = fs::metadata(&path).and_then(|meta| meta.modified())
+            && is_recent(saved)
+        {
+            return Some(unix_secs(saved));
+        }
+        // The key the song was opened with will do. Asking again would hold up decryption.
+        let recent = || lock(&self.made_keys).get(&name).cloned();
+        let recent = || recent().filter(|(at, _)| is_recent(*at));
+        let made = recent().or_else(|| {
+            if !self.ready("offline key") {
+                return None;
+            }
+            let _calls = lock(&self.calls);
+            self.request_key(adam, uri)?;
+            recent()
+        });
+        let Some((made_at, key)) = made else {
+            log::warn!("Apple gave no key for offline playback");
+            return None;
+        };
+        keep_offline_key(&self.base_dir, &name, key.as_bytes(), made_at)
+            .inspect_err(|e| log::warn!("could not keep an offline key: {e}"))
+            .ok()?;
+        Some(unix_secs(made_at))
+    }
+
+    /// The key context for (adam, key URI) from the key [`Self::save_key`] kept. Call under
+    /// `calls`.
+    fn saved_context(&self, adam: &CStr, uri: &CStr) -> Option<usize> {
+        let path = self
+            .base_dir
+            .join(OFFLINE_KEYS)
+            .join(saved_key_name(adam, uri));
+        let key = CString::new(fs::read(path).ok()?).ok()?;
+        let (id, key, format, version, cert) = (
+            s(adam),
+            s(&key),
+            s(KEY_FORMAT),
+            s(KEY_VERSION),
+            s(super::FAIRPLAY_CERT),
+        );
+        call("saved key", || {
+            // SAFETY: strings live through the call; Apple copies the key.
+            unsafe {
+                (self.apple.foothill_restore_key)(
+                    self.foothill,
+                    id.as_raw(),
+                    key.as_raw(),
+                    format.as_raw(),
+                    version.as_raw(),
+                    cert.as_raw(),
+                );
+            }
+        })
+        .ok()?;
+        self.decrypt_context(key.as_raw().cast_mut().cast())
     }
 
     /// A decryptor for an `.m4p` file from the license in its key URI, tagged with
@@ -764,6 +868,7 @@ impl Client {
         let license = uri.to_str().ok().and_then(|uri| uri.strip_prefix(FILE_KEY));
         let ctx = match license {
             Some(license) => self.file_context(license),
+            None if offline => self.saved_context(adam, uri),
             None => self.key_context(adam, uri),
         };
         if ctx.is_none() {
@@ -991,6 +1096,26 @@ impl Client {
 
 /// Marks a handle as an `.m4p` file's decryptor, not a key context. Both are aligned pointers.
 const FILE_HANDLE: usize = 1;
+
+fn is_recent(made_at: SystemTime) -> bool {
+    made_at.elapsed().is_ok_and(|age| age < RECENT_KEY)
+}
+
+/// The file name of a kept key.
+fn saved_key_name(adam: &CStr, uri: &CStr) -> String {
+    [adam.to_bytes(), b"_", uri.to_bytes()]
+        .concat()
+        .iter()
+        .map(|&b| match b {
+            b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z' => char::from(b),
+            _ => '_',
+        })
+        .collect()
+}
+
+fn unix_secs(at: SystemTime) -> u64 {
+    at.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
 
 fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()

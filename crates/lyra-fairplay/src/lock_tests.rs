@@ -3,7 +3,7 @@
 
 use crate::signin::{Login, Secret};
 use crate::tests::{TempDir, serial};
-use crate::{Ask, FairPlay, FfiLock, Paths, SIGNING_IN, WarmKeyResult, ffi};
+use crate::{Ask, FairPlay, FfiLock, Paths, SIGNING_IN, ffi};
 use lyra_stream::SampleDecryptor;
 use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_ulong, c_void};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
@@ -202,6 +202,10 @@ extern "C" fn open_kd_ctx(_: *const c_char, _: *const c_char, epoch: *mut c_uint
     })
 }
 
+extern "C" fn save_key(_: *const c_char, _: *const c_char) -> u64 {
+    ordinary(|| if FAIL_KEYS.load(SeqCst) { 0 } else { 1_000 })
+}
+
 extern "C" fn decrypt(_: *mut c_void, _: c_uint, _: *mut u8, _: u32) -> c_int {
     ordinary(|| {
         let held = HOLD.lock().unwrap();
@@ -243,6 +247,7 @@ fn mock_fairplay_with_options(
         hybris_last_error: last_error,
         hybris_open_kd_ctx_from_uri: open_kd_ctx,
         hybris_backend_decrypt: decrypt,
+        hybris_save_key: save_key,
         hybris_get_m3u8: Some(get_m3u8 as unsafe extern "C" fn(c_ulong) -> *mut c_char),
         hybris_free_string: Some(free_string as unsafe extern "C" fn(*mut c_char)),
     }));
@@ -306,6 +311,8 @@ fn the_code_wait_blocks_no_other_call_and_nothing_overlaps_the_sign_in() {
         let (asked, asked_rx) = mpsc::channel();
         let (code_tx, code) = mpsc::channel();
         let (fp2, p, ask) = (fp.clone(), paths(&t), user(asked, code));
+        let kept = t.0.join(crate::session::OFFLINE_KEYS);
+        std::fs::create_dir_all(&kept).unwrap();
         let sign_in = thread::spawn(move || fp2.sign_in(&p, "device", &login(), ask));
         asked_rx
             .recv_timeout(PATIENCE)
@@ -333,6 +340,7 @@ fn the_code_wait_blocks_no_other_call_and_nothing_overlaps_the_sign_in() {
         sign_in.join().unwrap().unwrap();
         assert_eq!(*CODE.lock().unwrap(), "123456");
         assert!(crate::ASK.lock().unwrap().is_none());
+        assert!(!kept.exists(), "the keys may be another account's");
 
         playing.decrypt(&mut [0; 32]).unwrap();
         next.open_key("7", "skd://itunes.apple.com/7").unwrap();
@@ -472,7 +480,7 @@ fn canceller_sleep_wakes_immediately_on_cancel() {
 }
 
 #[test]
-fn offline_mode_fails_fast_on_missing_key_and_warm_key_sync_caches_keys() {
+fn offline_mode_fails_fast_on_a_missing_key() {
     with_deadline(|| {
         reset();
         let t = TempDir::new("offline-fast-fail");
@@ -493,10 +501,9 @@ fn offline_mode_fails_fast_on_missing_key_and_warm_key_sync_caches_keys() {
 
         FAIL_KEYS.store(false, SeqCst);
         fp.set_offline_mode(false);
-        assert_ne!(
-            fp.warm_key_sync_fresh("42", "skd://itunes.apple.com/42"),
-            WarmKeyResult::Failed
-        );
+        fp.decryptor()
+            .open_key("42", "skd://itunes.apple.com/42")
+            .unwrap();
         let calls_after_warm = CALLS.load(SeqCst);
         // Subsequent open hits the in-memory cache with zero FFI calls.
         fp.decryptor()
@@ -583,57 +590,37 @@ fn failed_key_open_never_wipes_preserved_key_store_but_confirmed_decrypt_rejecti
 }
 
 #[test]
-fn warm_key_sync_fresh_records_online_timestamp_and_preserves_it_across_in_memory_reuse() {
+fn a_key_is_kept_only_online_and_retried_when_apple_gives_none() {
     with_deadline(|| {
         reset();
-        let t = TempDir::new("warm-fresh");
+        let t = TempDir::new("save-key");
         let fp = mock_fairplay(&t);
+        let uri = "skd://itunes.apple.com/42";
+        assert_eq!(fp.save_key("42", uri), Some(1_000));
 
-        // First call acquires fresh online and records a Unix timestamp.
-        let first = fp.warm_key_sync_fresh("42", "skd://itunes.apple.com/42");
-        let ts = match first {
-            crate::WarmKeyResult::AcquiredFresh(ts) => {
-                assert!(ts > 0);
-                ts
-            }
-            other => panic!("expected AcquiredFresh, got {other:?}"),
-        };
-        // Second call reuses the in-memory cached key and returns the SAME original online
-        // acquisition timestamp (neither refusing valid downloads nor falsely extending TTL!).
-        assert_eq!(
-            fp.warm_key_sync_fresh("42", "skd://itunes.apple.com/42"),
-            crate::WarmKeyResult::ReusedInMemory(Some(ts))
-        );
-
-        // Key opened through Decryptor online also carries its online timestamp on subsequent warm!
-        let mut dec = fp.decryptor();
-        use lyra_stream::SampleDecryptor;
-        dec.open_key("77", "skd://itunes.apple.com/77").unwrap();
-        match fp.warm_key_sync_fresh("77", "skd://itunes.apple.com/77") {
-            crate::WarmKeyResult::ReusedInMemory(Some(dec_ts)) => assert!(dec_ts > 0),
-            other => panic!(
-                "expected ReusedInMemory(Some(ts)) after online decryptor open, got {other:?}"
-            ),
-        }
-
-        // Offline mode for an uncached key fails without acquiring; opening offline via decryptor
-        // stores `None` for online acquisition timestamp so offline reuse cannot stamp a lease.
         fp.set_offline_mode(true);
-        assert_eq!(
-            fp.warm_key_sync_fresh("99", "skd://itunes.apple.com/99"),
-            crate::WarmKeyResult::Failed
-        );
-        dec.open_key("88", "skd://itunes.apple.com/88").unwrap();
-        assert_eq!(
-            fp.warm_key_sync_fresh("88", "skd://itunes.apple.com/88"),
-            crate::WarmKeyResult::ReusedInMemory(None)
-        );
-        // Returning online and warming an offline-opened track key drops the `None` cache entry
-        // and re-acquires a fresh online timestamp so "turn Offline Mode off briefly" actually works!
+        assert_eq!(fp.save_key("42", uri), None);
+        assert_eq!(CALLS.load(SeqCst), 1);
+
         fp.set_offline_mode(false);
-        match fp.warm_key_sync_fresh("88", "skd://itunes.apple.com/88") {
-            crate::WarmKeyResult::AcquiredFresh(refreshed_ts) => assert!(refreshed_ts > 0),
-            other => panic!("expected fresh online refresh for offline-opened key, got {other:?}"),
-        }
+        FAIL_KEYS.store(true, SeqCst);
+        thread::scope(|s| {
+            let saving = s.spawn(|| fp.save_key("42", uri));
+            wait_until("a second try", || CALLS.load(SeqCst) >= 3);
+            FAIL_KEYS.store(false, SeqCst);
+            assert_eq!(saving.join().unwrap(), Some(1_000));
+        });
+
+        // Offline Mode comes on during the pause before the next try.
+        FAIL_KEYS.store(true, SeqCst);
+        let before = CALLS.load(SeqCst);
+        thread::scope(|s| {
+            let saving = s.spawn(|| fp.save_key("42", uri));
+            wait_until("the first try", || CALLS.load(SeqCst) > before);
+            fp.set_offline_mode(true);
+            FAIL_KEYS.store(false, SeqCst);
+            assert_eq!(saving.join().unwrap(), None);
+        });
+        assert_eq!(CALLS.load(SeqCst), before + 1);
     });
 }

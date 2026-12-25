@@ -7,6 +7,8 @@ use std::io::{Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard};
+use std::time::SystemTime;
 
 /// Nine-field Android device string prefix without its last field, the Android ID.
 const DEVICE_INFO_PREFIX: &str = "Music/4.9/Android/10/Samsung S9/7663313/en-US/en-US/";
@@ -154,8 +156,48 @@ fn valid_android_id(id: &str) -> bool {
     id.len() == 16 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+/// The folder of keys kept for downloads, one file each. Apple's library makes them and opens
+/// them again, but leaves storing them to the app.
+pub(crate) const OFFLINE_KEYS: &str = "offline-keys";
+
+/// Held while keys are written or an account's files are deleted.
+static OFFLINE_KEYS_LOCK: Mutex<()> = Mutex::new(());
+
+pub(crate) fn lock_offline_keys() -> MutexGuard<'static, ()> {
+    crate::lock(&OFFLINE_KEYS_LOCK)
+}
+
+/// Keeps `key` for a download under `name`. Refused once a sign-out was asked for: a request
+/// that was still running must not bring the account's keys back. The file is dated `made_at`.
+pub(crate) fn keep_offline_key(
+    base_dir: &Path,
+    name: &str,
+    key: &[u8],
+    made_at: SystemTime,
+) -> std::io::Result<()> {
+    let _keys = lock_offline_keys();
+    if !base_dir.join(SESSION_READY).is_file() || crate::signout::has_pending(base_dir) {
+        return Err(std::io::Error::other("signed out"));
+    }
+    let dir = base_dir.join(OFFLINE_KEYS);
+    mkdir_private(&dir)?;
+    let path = dir.join(name);
+    write_private(&path, key)?;
+    File::options()
+        .write(true)
+        .open(path)?
+        .set_modified(made_at)
+}
+
+/// Removes the keys kept for downloads: they belong to one account.
+pub(crate) fn clear_offline_keys(base_dir: &Path) {
+    let _keys = lock_offline_keys();
+    let _ = fs::remove_dir_all(base_dir.join(OFFLINE_KEYS));
+}
+
 /// Removes the FairPlay key store and HTTP cache before drm_init: persistent keys
-/// expire within hours and a cached one decrypts to garbage. Account and cookie databases stay.
+/// expire within hours and a cached one decrypts to garbage. Account and cookie databases and
+/// the keys kept for downloads stay.
 pub(crate) fn clear_key_store(base_dir: &Path) -> Result<(), Error> {
     let db = base_dir.join("mpl_db");
     mkdir_private(&db)?;
@@ -177,19 +219,14 @@ pub(crate) fn clear_key_store(base_dir: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-/// Preserves `mpl_db/kvs.sqlitedb` across startup so cached FairPlay content key leases
-/// remain available for offline playback until they expire or are evicted on stale-key errors.
+/// Leaves the key store in place across startup.
 pub(crate) fn preserve_key_store(base_dir: &Path) -> Result<(), Error> {
     let db = base_dir.join("mpl_db");
     mkdir_private(&db)?;
-    if db.join("kvs.sqlitedb").is_file() {
-        log::info!("preserving FairPlay key store (mpl_db/kvs.sqlitedb) for offline playback");
-    }
     Ok(())
 }
 
-/// Prepares `mpl_db` before `drm_init`: preserves `kvs.sqlitedb` when `preserve` is true,
-/// or clears stale cached keys otherwise.
+/// Prepares the key store before `drm_init`: keeps it when `preserve` is true, or clears it.
 pub(crate) fn prepare_key_store(base_dir: &Path, preserve: bool) -> Result<(), Error> {
     if preserve {
         preserve_key_store(base_dir)
@@ -338,6 +375,9 @@ mod tests {
         ] {
             fs::write(db.join(name), b"cached-key-material").unwrap();
         }
+        let kept = t.0.join(OFFLINE_KEYS).join("42");
+        fs::create_dir_all(kept.parent().unwrap()).unwrap();
+        fs::write(&kept, b"key").unwrap();
 
         // Offline / preserving startup leaves kvs.sqlitedb intact and tightens mpl_db to 0700.
         prepare_key_store(&t.0, true).unwrap();
@@ -358,6 +398,7 @@ mod tests {
                 "{name} must be preserved"
             );
         }
+        assert!(kept.exists());
 
         // Explicit clear removes stale key store files while keeping accounts.sqlitedb.
         prepare_key_store(&t.0, false).unwrap();
@@ -369,6 +410,9 @@ mod tests {
         ] {
             assert!(!db.join(gone).exists(), "{gone} should be removed");
         }
+        assert!(kept.exists());
+        clear_offline_keys(&t.0);
+        assert!(!kept.exists());
         assert!(db.join("accounts.sqlitedb").exists());
     }
 

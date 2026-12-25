@@ -13,7 +13,7 @@ use lyra_core::{
     Artwork, Error, PlaybackPref, Result,
     downloads::{Collection, Progress},
 };
-use lyra_fairplay::{FairPlay, WarmKeyResult};
+use lyra_fairplay::FairPlay;
 use lyra_stream::{downloads::Store, hls, library, stream::Track};
 
 use super::{NativePlayback, RESTORE_WAIT, audio_err, stream_err, wants_for};
@@ -46,7 +46,7 @@ pub(super) fn open_pinned_library_decoder(
     Some(Decoder::open_at(&path, start).map_err(audio_err))
 }
 
-/// Decides whether FairPlay startup should preserve `mpl_db/kvs.sqlitedb`.
+/// Decides whether FairPlay startup should leave the keys kept for downloads in place.
 ///
 /// Preserves the key store when Offline Mode is enabled OR when at least one
 /// pinned FairPlay download still has a fresh cached lease in `leases.json`.
@@ -65,7 +65,7 @@ pub(super) fn startup_preserve_key_store(store: Option<&Store>, offline_mode: bo
 }
 
 /// Verifies that a pinned FairPlay download still has a valid non-expired cached lease before
-/// relying on a preserved offline key in `mpl_db/kvs.sqlitedb`. Unencrypted library uploads
+/// relying on its kept key. Unencrypted library uploads
 /// and online playback always pass.
 pub(super) fn verify_offline_download_lease(
     store: Option<&Store>,
@@ -85,77 +85,24 @@ pub(super) fn verify_offline_download_lease(
     }
 }
 
-/// Computes the lease timestamp to record in `leases.json` from per-key `(is_prefetch, outcome)`
-/// results:
-/// - Every key (prefetch AND track) must succeed (`!= WarmKeyResult::Failed`).
-/// - The shared prefetch key (`P000000000/s1/e1`) is opened once at session start and pinned for
-///   the whole session, so its age (including `None`) is ignored when computing the track's lease
-///   timestamp — otherwise every download after 4 hours of uptime would be stamped expired!
-/// - Returns the OLDEST online acquisition timestamp among the track's own non-prefetch keys so:
-///   * Playing a song online and then downloading it stamps a valid lease at its actual online
-///     acquisition time (never refusing a valid offline download).
-///   * Replaying an already-cached in-memory track key never falsely extends its 4-hour TTL.
-///   * Any failed key or offline-only track key refuses stamping (`None`).
-fn lease_timestamp_from_outcomes(outcomes: &[(bool, WarmKeyResult)]) -> Option<u64> {
-    if outcomes.is_empty() {
-        return None;
-    }
-    let mut oldest_track_ts: Option<u64> = None;
-    let mut saw_track_key = false;
-    let mut oldest_prefetch_ts: Option<u64> = None;
-    for &(is_prefetch, outcome) in outcomes {
-        if outcome == WarmKeyResult::Failed {
-            return None;
-        }
-        if is_prefetch {
-            if let Some(ts) = outcome.online_acquired_at_unix() {
-                oldest_prefetch_ts = Some(oldest_prefetch_ts.map_or(ts, |prev| prev.min(ts)));
-            }
-        } else {
-            saw_track_key = true;
-            let ts = outcome.online_acquired_at_unix()?;
-            oldest_track_ts = Some(oldest_track_ts.map_or(ts, |prev| prev.min(ts)));
-        }
-    }
-    if saw_track_key {
-        oldest_track_ts
-    } else {
-        oldest_prefetch_ts
-    }
-}
-
-/// Pre-authorizes every FairPlay key of a pinned FairPlay track while online so
-/// Apple's `SVFootHillSessionCtrl::getPersistentKey` caches the lease in `kvs.sqlitedb`.
-/// Returns `Some(oldest_track_key_online_acquired_at_unix)` when every key succeeded and
-/// every track key was acquired online (ignoring the session-pinned prefetch key's age), or
-/// `None` on failure / Offline Mode.
-pub(super) fn warm_download_lease(fairplay: &Arc<FairPlay>, track: &Track) -> Option<u64> {
+/// Keeps every FairPlay key of a downloaded track for offline playback. When the oldest of them
+/// was made, or `None` if one is missing.
+pub(super) fn keep_download_keys(fairplay: &Arc<FairPlay>, track: &Track) -> Option<u64> {
     if track.is_library_file() || fairplay.offline_mode() {
         return None;
     }
-    let media = track.media.as_ref()?;
-    let keys: Vec<&str> = media
+    track
+        .media
+        .as_ref()?
         .keys()
         .into_iter()
-        .filter(|k| hls::is_fairplay_key(k))
-        .collect();
-    if keys.is_empty() {
-        return None;
-    }
-    let outcomes: Vec<(bool, WarmKeyResult)> = keys
-        .into_iter()
-        .map(|uri| {
-            let is_prefetch = uri.eq_ignore_ascii_case(hls::PREFETCH_KEY);
-            let res = fairplay.warm_key_sync_fresh(hls::key_adam_id(&track.song.id, uri), uri);
-            (is_prefetch, res)
-        })
-        .collect();
-    lease_timestamp_from_outcomes(&outcomes)
+        .filter(|uri| hls::is_fairplay_key(uri))
+        .map(|uri| fairplay.save_key(hls::key_adam_id(&track.song.id, uri), uri))
+        .reduce(|a, b| Some(a?.min(b?)))?
 }
 
 /// Refreshes a downloaded FairPlay track's cached lease timestamp in `leases.json`
-/// after opening it online, stamping the actual oldest online key acquisition time (never
-/// extending an aged in-memory key's TTL).
+/// after opening it online.
 pub(super) fn refresh_download_lease_async(
     store: Option<Store>,
     fairplay: Arc<FairPlay>,
@@ -168,7 +115,7 @@ pub(super) fn refresh_download_lease_async(
     let _ = thread::Builder::new()
         .name("lyra-lease-warm".into())
         .spawn(move || {
-            if let Some(ts) = warm_download_lease(&fairplay, &track) {
+            if let Some(ts) = keep_download_keys(&fairplay, &track) {
                 let _ = store.record_lease_at(&track.song.id, true, Some(ts));
             }
         });
@@ -246,7 +193,7 @@ impl NativePlayback {
                                     .flatten()
                             })
                         })
-                        .and_then(|fp| warm_download_lease(&fp, track))
+                        .and_then(|fp| keep_download_keys(&fp, track))
                 },
             )
             .map_err(stream_err)
@@ -506,64 +453,6 @@ mod tests {
         assert_eq!(store.offline_status("42"), OfflineStatus::NeedsOnlineKey);
 
         let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn lease_timestamp_ignores_prefetch_key_age_and_uses_oldest_track_key_online_time() {
-        // 5-hour-old session-pinned prefetch key (T0 = 1_000) + fresh track key (T0 + 5h = 19_000):
-        // must stamp 19_000 so tracks downloaded after 4+ hours of uptime stay playable offline!
-        assert_eq!(
-            lease_timestamp_from_outcomes(&[
-                (true, WarmKeyResult::ReusedInMemory(Some(1_000))),
-                (false, WarmKeyResult::AcquiredFresh(19_000)),
-            ]),
-            Some(19_000)
-        );
-        // Prefetch key opened with `None` timestamp (e.g. restored offline) + fresh track key
-        // still succeeds and stamps the track key's online timestamp.
-        assert_eq!(
-            lease_timestamp_from_outcomes(&[
-                (true, WarmKeyResult::ReusedInMemory(None)),
-                (false, WarmKeyResult::AcquiredFresh(19_000)),
-            ]),
-            Some(19_000)
-        );
-        // Multiple non-prefetch track keys already acquired online earlier in this session
-        // (e.g. played online, then downloaded) -> stamps the OLDEST track key timestamp (1_200).
-        assert_eq!(
-            lease_timestamp_from_outcomes(&[
-                (true, WarmKeyResult::ReusedInMemory(Some(500))),
-                (false, WarmKeyResult::ReusedInMemory(Some(1_500))),
-                (false, WarmKeyResult::ReusedInMemory(Some(1_200))),
-            ]),
-            Some(1_200)
-        );
-        // Failed prefetch key still refuses stamping.
-        assert_eq!(
-            lease_timestamp_from_outcomes(&[
-                (true, WarmKeyResult::Failed),
-                (false, WarmKeyResult::AcquiredFresh(19_000)),
-            ]),
-            None
-        );
-        // Track key opened while offline (`None`) -> must NOT stamp a lease.
-        assert_eq!(
-            lease_timestamp_from_outcomes(&[
-                (true, WarmKeyResult::ReusedInMemory(Some(1_000))),
-                (false, WarmKeyResult::ReusedInMemory(None)),
-                (false, WarmKeyResult::AcquiredFresh(2_000)),
-            ]),
-            None
-        );
-        // Any track key failure -> never stamp a lease.
-        assert_eq!(
-            lease_timestamp_from_outcomes(&[
-                (false, WarmKeyResult::AcquiredFresh(2_000)),
-                (false, WarmKeyResult::Failed),
-            ]),
-            None
-        );
-        assert_eq!(lease_timestamp_from_outcomes(&[]), None);
     }
 
     #[test]

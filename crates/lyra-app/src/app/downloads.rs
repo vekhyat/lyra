@@ -20,7 +20,7 @@ pub enum TrackOfflineStatus {
     /// Unencrypted uploaded/library file on disk (always plays with zero network and no DRM).
     #[cfg_attr(not(feature = "real"), allow(dead_code))]
     Ready,
-    /// FairPlay catalog track with a recently cached key lease in `mpl_db/kvs.sqlitedb`.
+    /// FairPlay catalog track with a recently kept offline key.
     #[cfg_attr(not(feature = "real"), allow(dead_code))]
     LeaseCached { expires_in_secs: u64 },
     /// FairPlay catalog track whose key lease is missing or expired.
