@@ -419,7 +419,15 @@ fn sizes(
             .call()
         {
             Ok(r) => Ok((r.status() == 200)
-                .then(|| r.body().content_length())
+                // The answer has no body, so only the header knows the size.
+                .then(|| {
+                    r.headers()
+                        .get("content-length")?
+                        .to_str()
+                        .ok()?
+                        .parse()
+                        .ok()
+                })
                 .flatten()
                 .filter(|len| *len <= MAX_BYTES)),
             Err(_) => Err(()),
@@ -687,6 +695,23 @@ mod tests {
             sha256_file(&path).unwrap(),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+    }
+
+    #[test]
+    fn the_whole_size_is_known_before_the_download() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let source = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            for _ in 0..3 {
+                serve_http_requests(listener.accept().unwrap().0, b"0123456789");
+            }
+        });
+        let progress = Progress::default();
+        let todo = [("", "a.so"), ("", "b.so"), ("", "c.so")];
+        let probe = sizes(&test_agent(None), &[&source], &todo, &progress);
+        assert!(probe == SizeProbe::Ok);
+        assert_eq!(progress.total.load(Ordering::Acquire), 30);
+        server.join().unwrap();
     }
 
     #[test]
