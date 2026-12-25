@@ -42,19 +42,18 @@ jobs:
           RUST_LOG: debug
         run: cargo test -p lyra-fairplay --lib load_resolve -- --ignored --nocapture
 
-  mock-app:
-    name: App on mock data
+  tests:
+    name: Workspace tests
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - run: cargo test --no-default-features -p lyra-app --bin lyra
-      - name: Draw the home page
+      - run: cargo test --workspace --no-fail-fast
+      - name: Draw the app on mock data
         if: ${{ !cancelled() }}
         run: |
-          cargo build --no-default-features -p lyra-app
           mkdir -p snaps
           target/debug/lyra.exe --snap snaps/home.png --scene home-playing --size 1440x900 --scale 1 --settle
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -63,3 +62,40 @@ jobs:
           name: snaps
           path: snaps
           retention-days: 3
+
+  audio:
+    name: Audio comes out
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # Runners have no sound card. This installs a virtual one.
+      - uses: LABSN/sound-ci-helpers@19599c3a177e6420c061a473b5aa63d1bc73c925 # v1
+      - run: cargo test -p lyra-audio --test windows_output -- --ignored --nocapture
+
+  package:
+    name: Zip and installer
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Inno Setup
+        run: |
+          [ -x "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" ] || choco install innosetup --no-progress -y
+      - run: scripts/package-windows.sh
+      - name: Install it and look at the window
+        shell: pwsh
+        run: scripts/smoke-windows.ps1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: windows-packages
+          path: |
+            dist/Lyra-*.zip
+            dist/Lyra-*-setup.exe
+            dist/smoke/*.png
+          retention-days: 7
