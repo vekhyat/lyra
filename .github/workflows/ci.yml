@@ -3,7 +3,18 @@ name: CI
 on:
   push:
     branches: [main]
+    # Nothing in the crates, scripts or packages reads these, so no check can change.
+    # A release still runs every check: these filters do not apply to workflow_call.
+    paths-ignore: &docs
+      - "**.md"
+      - "site/**"
+      - "assets/**"
+      - "packaging/aur/**"
+      - ".github/ISSUE_TEMPLATE/**"
+      - ".github/FUNDING.yml"
+      - ".github/workflows/pages.yml"
   pull_request:
+    paths-ignore: *docs
   workflow_dispatch:
   # release.yml runs these checks on the tag before it publishes anything.
   workflow_call:
