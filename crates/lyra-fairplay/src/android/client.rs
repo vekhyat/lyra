@@ -473,12 +473,8 @@ impl Client {
         if self.subscription_downloads() {
             return true;
         }
-        {
-            let mut asked = lock(&self.slot_asked);
-            if asked.is_some_and(|at| at.elapsed() < SLOT_RETRY) {
-                return false;
-            }
-            *asked = Some(Instant::now());
+        if lock(&self.slot_asked).is_some_and(|at| at.elapsed() < SLOT_RETRY) {
+            return false;
         }
         let a = self.apple;
         // SAFETY: zeroed storage for a SubscriptionRequest, which needs well under 1 KiB.
@@ -495,6 +491,8 @@ impl Client {
                 (a.subscription_request_run)(request);
             }
         });
+        // Counted from the end: a slow request must not be followed by the next at once.
+        *lock(&self.slot_asked) = Some(Instant::now());
         let given = self.subscription_downloads();
         if given {
             log::info!("Apple gave this device an offline slot");

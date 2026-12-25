@@ -120,12 +120,17 @@ pub(super) fn keep_missing_keys_later(store: Store, account: Arc<Account>) {
     let _ = thread::Builder::new()
         .name("lyra-missing-keys".into())
         .spawn(move || {
-            let Ok(Some(fairplay)) = account.wait_fairplay(RESTORE_WAIT, || false) else {
+            if !matches!(account.wait_fairplay(RESTORE_WAIT, || false), Ok(Some(_))) {
                 return;
-            };
-            // Playback goes first: a key request holds up decryption.
+            }
             thread::sleep(Duration::from_secs(5));
-            keep_missing_keys(&store, |track| keep_download_keys(&fairplay, track));
+            keep_missing_keys(&store, |track| {
+                // A key request holds up decryption: playback gets its turn before each one.
+                thread::sleep(Duration::from_secs(1));
+                // None after a sign-out.
+                let fairplay = account.fairplay().filter(|_| !account.offline_mode())?;
+                keep_download_keys(&fairplay, track)
+            });
         });
 }
 

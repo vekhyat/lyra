@@ -29,7 +29,7 @@ macro_rules! apple {
 
         impl Apple {
             /// Stands in for Apple's libraries: every function aborts until a test replaces it.
-            #[cfg(test)]
+            #[cfg(all(test, target_arch = "x86_64"))]
             pub fn fake() -> Apple {
                 unsafe extern "C" fn unexpected() {
                     // SAFETY: ends the call, like an uncaught C++ exception.
