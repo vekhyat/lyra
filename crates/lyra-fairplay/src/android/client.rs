@@ -34,7 +34,8 @@ const KEY_FORMAT: &CStr = c"com.apple.streamingkeydelivery";
 const KEY_VERSION: &CStr = c"1";
 /// How old a key may be to be kept for offline playback without asking for a new one.
 const RECENT_KEY: Duration = Duration::from_secs(60 * 60);
-/// The shortest time between two requests for an offline slot.
+/// The shortest time between two requests for an offline slot. Short enough for the last try of
+/// [`crate::FairPlay::save_key`] to ask again: right after a sign-in the first can be too early.
 const SLOT_RETRY: Duration = Duration::from_secs(3);
 const KEY_SERVER: &CStr = c"https://play.itunes.apple.com/WebObjects/MZPlay.woa/music/fps";
 const BUNDLE_VERSION: &CStr = c"Music/4.9 Android/10 model/Samsung S9 build/7663313 (dt:66)";
@@ -834,7 +835,8 @@ impl Client {
         let recent = || lock(&self.made_keys).get(&name).cloned();
         let recent = || recent().filter(|(at, _)| is_recent(*at));
         let made = recent().or_else(|| {
-            if !self.ready("offline key") || !self.offline_slot() {
+            // Offline Mode may have come on while Apple answered.
+            if !self.ready("offline key") || !self.offline_slot() || self.is_offline() {
                 return None;
             }
             let _calls = lock(&self.calls);
@@ -1662,6 +1664,9 @@ mod tests {
             assert_eq!(fs::read(kept(c"42")).unwrap(), b"a key");
             assert_eq!(fs::read(kept(c"43")).unwrap(), b"a key");
             assert_eq!(SLOT_REQUESTS.load(Ordering::SeqCst), 1);
+
+            client.set_offline_mode(true);
+            assert_eq!(client.save_key(c"44", URI), None);
         }
 
         #[test]
