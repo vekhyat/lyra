@@ -152,6 +152,7 @@ mod tests {
 
     #[test]
     fn a_refused_request_cuts_the_wait_short() {
+        let _serial = crate::tests::serial();
         STATE.store(FAILED, Ordering::SeqCst);
         let began = Instant::now();
         assert!(refuses());
