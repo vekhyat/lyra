@@ -17,6 +17,7 @@ pub mod catalog;
 pub mod cbcs;
 pub mod downloads;
 pub mod fmp4;
+mod folder;
 pub mod hls;
 pub mod library;
 mod media;

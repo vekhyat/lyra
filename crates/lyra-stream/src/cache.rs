@@ -44,7 +44,7 @@ pub fn clear() -> io::Result<()> {
         let _lock = cache.locked()?;
         CLEARED.fetch_add(1, Ordering::Relaxed);
         cache.trim_locked(0)?;
-        File::open(&cache.root)?.sync_all()
+        crate::folder::sync(&cache.root)
     })
 }
 
@@ -134,7 +134,7 @@ fn atomic_write_inner(
     }
     temp.persist(path).map_err(|e| e.error)?;
     if sync {
-        File::open(parent)?.sync_all()?;
+        crate::folder::sync(parent)?;
     }
     Ok(())
 }
@@ -265,7 +265,7 @@ impl Cache {
                 fs::remove_dir_all(dir)?;
                 return Ok(Lookup::default());
             };
-            File::open(&dir)?.set_modified(SystemTime::now())?;
+            crate::folder::set_modified(&dir, SystemTime::now())?;
             lookup.bytes = Some((bytes, (at - start) as usize));
         } else if load && lookup.total == Some(at) && !self.span_at_tail(at, &dir)? {
             return Ok(Lookup::default());
@@ -590,10 +590,8 @@ mod tests {
         let new = Asset::new(old.cache.clone(), "https://example.com/new", 12).unwrap();
         old.writer(0, 12).save(b"old!");
         new.writer(0, 12).save(b"new!");
-        File::open(new.cache.root.join(&new.key))
-            .unwrap()
-            .set_modified(SystemTime::UNIX_EPOCH)
-            .unwrap();
+        let dir = new.cache.root.join(&new.key);
+        crate::folder::set_modified(&dir, SystemTime::UNIX_EPOCH).unwrap();
         assert!(old.lookup(0).bytes.is_some());
         assert_eq!(old.cache.trim(4).unwrap(), 4);
         assert!(old.lookup(0).bytes.is_some());

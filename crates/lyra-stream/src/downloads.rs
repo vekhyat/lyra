@@ -208,7 +208,7 @@ fn atomic_write_private(
     write(temp.as_file_mut())?;
     temp.as_file().sync_all()?;
     temp.persist(path).map_err(|e| e.error)?;
-    File::open(parent)?.sync_all()?;
+    crate::folder::sync(parent)?;
     Ok(())
 }
 
@@ -869,7 +869,7 @@ fn save_plain_pack(
         fs::remove_dir_all(target)?;
     }
     fs::rename(staging.path(), target)?;
-    File::open(dir)?.sync_all()?;
+    crate::folder::sync(dir)?;
     Ok(())
 }
 
@@ -984,7 +984,7 @@ fn save_stream_pack(
         fs::remove_dir_all(target)?;
     }
     fs::rename(staging.path(), target)?;
-    File::open(dir)?.sync_all()?;
+    crate::folder::sync(dir)?;
     Ok(())
 }
 

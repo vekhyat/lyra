@@ -1,3 +1,5 @@
+# The same bytes on Windows: tests compare fixtures, and scripts run in bash.
+* text=auto eol=lf
 # Treat prebuilt shared libraries as binary blobs.
 *.so binary
 *.png binary

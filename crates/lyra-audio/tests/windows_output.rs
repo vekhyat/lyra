@@ -94,8 +94,9 @@ fn listen(time: Duration) -> (u32, Vec<f32>) {
     }
 }
 
-/// Where each cycle of the tone starts in `heard`, and its highest sample.
-fn cycles(heard: &[f32]) -> Vec<(usize, f64)> {
+/// Where each cycle of the tone starts in `heard`, and its highest sample. Quieter ones than
+/// `least` are the ringing of a rate conversion.
+fn cycles(heard: &[f32], least: f64) -> Vec<(usize, f64)> {
     let starts: Vec<usize> = heard
         .windows(2)
         .enumerate()
@@ -106,7 +107,7 @@ fn cycles(heard: &[f32]) -> Vec<(usize, f64)> {
     starts
         .windows(2)
         .map(|w| (w[0], f64::from(peak(w[0], w[1]))))
-        .filter(|&(_, peak)| peak > 0.001)
+        .filter(|&(_, peak)| peak > least)
         .collect()
 }
 
@@ -136,7 +137,7 @@ fn a_tone_comes_out_whole_and_at_its_level() {
         let gain = f64::from(lyra_audio::volume_gain(volume));
         // The moment of the song a cycle belongs to, by its level.
         let time = |peak: f64| (peak / gain - FROM) / (TO - FROM) * SECS;
-        let cycles = cycles(&heard);
+        let cycles = cycles(&heard, FROM * gain / 2.0);
         let (first, last) = (cycles[0], cycles[cycles.len() - 1]);
         let took_heard = (last.0 - first.0) as f64 / f64::from(heard_rate);
         println!(
