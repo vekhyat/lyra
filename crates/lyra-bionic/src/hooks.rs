@@ -25,6 +25,8 @@ pub(crate) fn table() -> HashMap<CString, usize> {
         c"pthread_join" => thread::join,
         c"pthread_detach" => thread::detach,
         c"pthread_exit" => thread::exit,
+        c"pthread_key_create" => thread::key_create,
+        c"pthread_key_delete" => thread::key_delete,
         c"pthread_kill" => nothing,
         c"pthread_setname_np" => nothing,
         c"pthread_setschedparam" => nothing,

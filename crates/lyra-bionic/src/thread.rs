@@ -5,7 +5,6 @@
 //! words per thread at a fixed place in its own thread block, at `gs:0x1480`, handed out by
 //! `TlsAlloc`. One of them stands in for `fs:0` and one for `fs:0x28`.
 
-use crate::elf;
 use std::arch::naked_asm;
 use std::cell::Cell;
 use std::ffi::{c_int, c_void};
@@ -23,6 +22,8 @@ use windows_sys::Win32::System::Threading::{
 const TLS_SLOTS: u32 = 0x1480;
 /// Bionic's words per thread.
 const SLOTS: usize = 0x94;
+/// The first word that is a `pthread_key_t`; Bionic uses those before it.
+const FIRST_KEY: usize = 7;
 /// The word that points at the thread's record.
 const SLOT_THREAD: usize = 1;
 /// Least stack an Android thread gets, committed up front: Android code does not touch new
@@ -167,11 +168,57 @@ fn set_current(block: *mut Block) {
     }
 }
 
-/// Runs the destructors of the thread's `pthread_key_t` values.
+/// The destructor of each `pthread_key_t` handed out, or 0. Bionic keeps such a list too, but does
+/// not export the function that goes through it when a thread ends.
+static KEYS: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+
+/// `pthread_key_create`. A key is the number of one of the thread's words, which is how Bionic's
+/// `pthread_getspecific` and `pthread_setspecific` find its value.
+pub(crate) unsafe extern "sysv64" fn key_create(out: *mut c_int, destructor: usize) -> c_int {
+    let mut keys = crate::lock(&KEYS);
+    let key = FIRST_KEY + keys.len();
+    if key >= SLOTS {
+        return EAGAIN;
+    }
+    keys.push(destructor);
+    // SAFETY: the caller's out slot.
+    unsafe { *out = key as c_int };
+    0
+}
+
+/// `pthread_key_delete`. The number isn't handed out again, since threads may still hold a value.
+pub(crate) extern "sysv64" fn key_delete(key: c_int) -> c_int {
+    let index = (key as usize).wrapping_sub(FIRST_KEY);
+    match crate::lock(&KEYS).get_mut(index) {
+        Some(destructor) => {
+            *destructor = 0;
+            0
+        }
+        None => EINVAL,
+    }
+}
+
+/// Runs the destructors of this thread's `pthread_key_t` values, again while they set new ones,
+/// but at most four times, as Bionic does.
 fn clean_keys() {
-    if let Some(f) = elf::find(c"_Z21pthread_key_clean_allv") {
-        // SAFETY: Bionic's own function, called on a thread it knows.
-        unsafe { std::mem::transmute::<*mut c_void, extern "sysv64" fn()>(f)() };
+    let block = current();
+    for _ in 0..4 {
+        let mut ran = false;
+        let keys = crate::lock(&KEYS).clone();
+        for (key, destructor) in (FIRST_KEY..).zip(keys) {
+            // SAFETY: a word of the running thread's own block.
+            let value = unsafe { std::mem::take(&mut (*block).slots[key]) };
+            if value != 0 && destructor != 0 {
+                // SAFETY: the function given for this key, with a value set for it.
+                unsafe {
+                    std::mem::transmute::<usize, extern "sysv64" fn(usize)>(destructor)(value)
+                };
+                ran = true;
+            }
+        }
+        if !ran {
+            return;
+        }
     }
 }
 
@@ -346,6 +393,7 @@ pub(crate) struct Attributes {
 }
 
 const EAGAIN: c_int = 11;
+const EINVAL: c_int = 22;
 
 pub(crate) unsafe extern "sysv64" fn create(
     out: *mut usize,
@@ -432,4 +480,55 @@ pub(crate) fn tid() -> i32 {
     }
     // SAFETY: the running thread's own block.
     unsafe { (*block).record.tid }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn a_threads_values_are_cleaned_up_when_it_ends() {
+        static KEY: AtomicUsize = AtomicUsize::new(0);
+        static CLEANED: AtomicUsize = AtomicUsize::new(0);
+        extern "sysv64" fn clean(value: usize) {
+            CLEANED.fetch_add(value, Ordering::SeqCst);
+        }
+        extern "sysv64" fn body(value: usize) -> usize {
+            // SAFETY: the running thread's own block.
+            unsafe { (*current()).slots[KEY.load(Ordering::SeqCst)] = value };
+            value + 1
+        }
+
+        init().unwrap();
+        let mut key = 0;
+        // SAFETY: an out slot, and a function that takes the key's value.
+        let rc = unsafe { key_create(&mut key, clean as *const () as usize) };
+        assert_eq!(rc, 0);
+        KEY.store(key as usize, Ordering::SeqCst);
+
+        // A thread Android code starts.
+        let (mut thread, mut result) = (0, 0);
+        // SAFETY: out slots, default attributes and a function of the right type.
+        unsafe {
+            let start = body as *const () as usize;
+            assert_eq!(create(&mut thread, ptr::null(), start, 40), 0);
+            assert_eq!(join(thread, &mut result), 0);
+        }
+        assert_eq!((result, CLEANED.load(Ordering::SeqCst)), (41, 40));
+
+        // A thread of Rust's that runs Android code.
+        std::thread::spawn(|| guarded(|| body(2)).unwrap())
+            .join()
+            .unwrap();
+        assert_eq!(CLEANED.load(Ordering::SeqCst), 42);
+
+        // A deleted key's function is never called.
+        assert_eq!(key_delete(key), 0);
+        std::thread::spawn(|| guarded(|| body(8)).unwrap())
+            .join()
+            .unwrap();
+        assert_eq!(CLEANED.load(Ordering::SeqCst), 42);
+        assert_eq!(key_delete(3), EINVAL);
+    }
 }
