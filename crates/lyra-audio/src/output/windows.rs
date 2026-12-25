@@ -19,14 +19,14 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::Media::Audio::{
     AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED, AUDCLNT_E_BUFFER_TOO_LARGE, AUDCLNT_E_DEVICE_IN_USE,
-    AUDCLNT_E_DEVICE_INVALIDATED, AUDCLNT_E_SERVICE_NOT_RUNNING, AUDCLNT_E_UNSUPPORTED_FORMAT,
-    AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
-    AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, IAudioClient,
-    IAudioRenderClient, IMMDevice, IMMDeviceEnumerator, WAVEFORMATEX, WAVEFORMATEXTENSIBLE,
-    WAVEFORMATEXTENSIBLE_0,
+    AUDCLNT_E_DEVICE_INVALIDATED, AUDCLNT_E_RESOURCES_INVALIDATED, AUDCLNT_E_SERVICE_NOT_RUNNING,
+    AUDCLNT_E_UNSUPPORTED_FORMAT, AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_SHAREMODE_SHARED,
+    AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+    AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, IAudioClient, IAudioRenderClient, IMMDevice,
+    IMMDeviceEnumerator, WAVEFORMATEX, WAVEFORMATEXTENSIBLE, WAVEFORMATEXTENSIBLE_0,
 };
 use windows::Win32::Media::KernelStreaming::{
     KSDATAFORMAT_SUBTYPE_PCM, SPEAKER_BACK_LEFT, SPEAKER_BACK_RIGHT, SPEAKER_FRONT_CENTER,
@@ -36,7 +36,7 @@ use windows::Win32::Media::KernelStreaming::{
 use windows::Win32::System::Com::{CLSCTX_ALL, CoTaskMemFree};
 use windows::Win32::System::Threading::{
     AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW, CreateEventW, SetEvent,
-    WaitForSingleObject,
+    WaitForMultipleObjects,
 };
 use windows::core::{HRESULT, PCWSTR, w};
 
@@ -48,8 +48,16 @@ const EXCLUSIVE_BUFFER: i64 = 20 * 10_000;
 /// How often to look whether another output became the default.
 const DEFAULT_CHECK: Duration = Duration::from_secs(1);
 
-/// An event Windows signals when the device wants audio, and Lyra when a control changed.
+/// Something to wait for: the device wants audio, or a control changed.
 struct Event(HANDLE);
+
+impl Event {
+    /// One that resets itself when a wait ends on it.
+    fn new() -> Result<Event> {
+        // SAFETY: an unnamed event.
+        Ok(Event(unsafe { CreateEventW(None, false, false, None) }?))
+    }
+}
 
 // SAFETY: an event handle may be used from any thread.
 unsafe impl Send for Event {}
@@ -183,7 +191,12 @@ struct Stream {
 
 /// Whether the device is gone, rather than busy or unable to play the song.
 fn is_loss(e: &windows::core::Error) -> bool {
-    [AUDCLNT_E_DEVICE_INVALIDATED, AUDCLNT_E_SERVICE_NOT_RUNNING].contains(&e.code())
+    [
+        AUDCLNT_E_DEVICE_INVALIDATED,
+        AUDCLNT_E_RESOURCES_INVALIDATED,
+        AUDCLNT_E_SERVICE_NOT_RUNNING,
+    ]
+    .contains(&e.code())
 }
 
 impl Stream {
@@ -192,7 +205,7 @@ impl Stream {
         output: &Output,
         rate: u32,
         channels: u8,
-        event: &Event,
+        wants_audio: &Event,
     ) -> Result<Stream> {
         let device = match &output.target {
             Some(id) => {
@@ -209,7 +222,7 @@ impl Stream {
         };
         // SAFETY: an initialised client and a live event.
         let (render, buffer, delay) = unsafe {
-            client.SetEventHandle(event.0)?;
+            client.SetEventHandle(wants_audio.0)?;
             let mut period = 0;
             client.GetDevicePeriod(Some(&mut period), None)?;
             let delay = client.GetStreamLatency()? + period;
@@ -249,7 +262,7 @@ impl Stream {
                 return Ok(());
             }
             let out = match self.render.GetBuffer(frames) {
-                // Woken by a control, not by the device.
+                // A signal left over from before a pause: the buffer is full already.
                 Err(e) if self.exclusive && e.code() == AUDCLNT_E_BUFFER_TOO_LARGE => {
                     return Ok(());
                 }
@@ -320,12 +333,20 @@ fn exclusive(device: &IMMDevice, rate: u32, channels: u8) -> Result<(IAudioClien
                 Ok((client, r.err().map_or(HRESULT(0), |e| e.code())))
             }
         };
-        let (mut client, mut code) = open(EXCLUSIVE_BUFFER)?;
+        let mut shortest = 0;
+        // SAFETY: a live device and an out slot.
+        unsafe {
+            let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
+            client.GetDevicePeriod(None, Some(&mut shortest))?;
+        }
+        let (mut client, mut code) = open(EXCLUSIVE_BUFFER.max(shortest))?;
         if code == AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED {
             // The failed client knows the nearest size the device takes.
             // SAFETY: allowed after this error alone.
             let frames = unsafe { client.GetBufferSize() }?;
             let period = (f64::from(frames) * 1e7 / f64::from(rate)).round() as i64;
+            // It has to go before another one opens the device.
+            drop(client);
             (client, code) = open(period)?;
         }
         match code {
@@ -564,9 +585,8 @@ pub(super) fn render_stream(
     controls: &Controls,
 ) -> Result<Option<Interrupted>> {
     let _com = Com::new();
-    // SAFETY: an unnamed event that resets itself.
-    let event = Arc::new(Event(unsafe { CreateEventW(None, false, false, None) }?));
-    *lock(&controls.wake_tx) = Some(Waker(event.clone()));
+    let changed = Arc::new(Event::new()?);
+    *lock(&controls.wake_tx) = Some(Waker(changed.clone()));
     let _wake_guard = ResetOnDrop(&controls.wake_tx);
     let (rt, settings, returned) = RtState::new(
         rate,
@@ -590,7 +610,7 @@ pub(super) fn render_stream(
         return Ok(None);
     }
     play(
-        rate, channels, &output, rt, settings, returned, &event, controls,
+        rate, channels, &output, rt, settings, returned, &changed, controls,
     )
 }
 
@@ -602,39 +622,62 @@ fn play(
     mut rt: RtState,
     mut settings: Settings,
     returned: Rc<Cell<Option<ReturnedRt>>>,
-    event: &Event,
+    changed: &Event,
     controls: &Controls,
 ) -> Result<Option<Interrupted>> {
     let shared = rt.shared.clone();
     let all = devices::enumerator()?;
-    let mut stream = Stream::open(&all, output, rate, channels, event)?;
+    let wants_audio = Event::new()?;
+    let mut stream = Stream::open(&all, output, rate, channels, &wants_audio)?;
     let _priority = Priority::raise();
     let mut gain = Gain(volume_gain(controls.volume()));
     let mut scratch = Vec::new();
     let mut playing = false;
+    let mut hold_since = Instant::now();
+    // Whether the device asked for audio, rather than a control ending the wait.
+    let mut asked = false;
     let mut ended = None;
     let mut underruns_seen = 0;
     let mut last_progress = Instant::now();
     let mut last_check = Instant::now();
     while !controls.stopped.load(Ordering::Acquire) {
         settings.sync(controls);
+        let paused = controls.paused.load(Ordering::Acquire);
         let mut step = || -> windows::core::Result<()> {
-            let paused = controls.paused.load(Ordering::Acquire);
-            if !paused {
-                stream.fill(&mut rt, &mut scratch, &mut gain.to(controls.volume()))?;
-            }
-            if paused == playing {
-                // Stopping keeps what is queued, so a song goes on where it was paused.
-                // SAFETY: a live client.
-                unsafe {
-                    if paused {
-                        stream.client.Stop()?;
-                    } else {
-                        stream.client.Start()?;
-                    }
+            if !playing {
+                if paused {
+                    // Nothing to do, but the call fails once the device is gone.
+                    // SAFETY: a live client.
+                    unsafe { stream.client.GetCurrentPadding() }?;
+                    return Ok(());
                 }
-                playing = !paused;
+                shared.hold.store(false, Ordering::Release);
+                // The volume may have changed during the pause; there is no sound to ramp from.
+                gain = Gain(volume_gain(controls.volume()));
+                stream.fill(&mut rt, &mut scratch, &mut gain.to(controls.volume()))?;
+                // SAFETY: a live client.
+                unsafe { stream.client.Start() }?;
+                playing = true;
                 last_progress = Instant::now();
+                return Ok(());
+            }
+            // To pause, follow the queued audio with silence and stop once it is out. Audio left
+            // in the buffer would come out at the old volume later, or be lost with the device.
+            if shared.hold.swap(paused, Ordering::AcqRel) != paused {
+                hold_since = Instant::now();
+                last_progress = Instant::now();
+            }
+            if paused && hold_since.elapsed() >= stream.drain {
+                // SAFETY: a live client; stopped, it may drop the silence it still holds.
+                unsafe {
+                    stream.client.Stop()?;
+                    stream.client.Reset()?;
+                }
+                playing = false;
+                return Ok(());
+            }
+            if asked || !stream.exclusive {
+                stream.fill(&mut rt, &mut scratch, &mut gain.to(controls.volume()))?;
             }
             Ok(())
         };
@@ -656,7 +699,8 @@ fn play(
             return Ok(Some((stream.name, rest)));
         }
         if shared.ended.load(Ordering::Acquire) {
-            if ended.get_or_insert_with(Instant::now).elapsed() >= stream.drain {
+            let ended = ended.get_or_insert_with(Instant::now);
+            if !paused && ended.elapsed() >= stream.drain {
                 break;
             }
         } else if playing && last_progress.elapsed() > TIMEOUT {
@@ -669,19 +713,25 @@ fn play(
             // Follow the system's choice of output, as other apps do.
             if let Ok(id) = devices::default_device(&all).and_then(|d| devices::id(&d))
                 && id != stream.id
-                && let Ok(next) = Stream::open(&all, output, rate, channels, event)
             {
-                log::info!("playing on {} now", next.name);
-                // SAFETY: a live client.
-                let _ = unsafe { stream.client.Stop() };
-                stream = next;
-                playing = false;
-                continue;
+                // The next song asks the list what this output can play.
+                devices::invalidate_cache();
+                if let Ok(next) = Stream::open(&all, output, rate, channels, &wants_audio) {
+                    log::info!("playing on {} now", next.name);
+                    // SAFETY: a live client.
+                    let _ = unsafe { stream.client.Stop() };
+                    stream = next;
+                    playing = false;
+                    continue;
+                }
             }
         }
         // The device wakes a playing stream each time it wants audio.
-        // SAFETY: a live event.
-        unsafe { WaitForSingleObject(event.0, if playing { 100 } else { 250 }) };
+        let events = [wants_audio.0, changed.0];
+        // SAFETY: live events.
+        let woken =
+            unsafe { WaitForMultipleObjects(&events, false, if playing { 100 } else { 250 }) };
+        asked = woken == WAIT_OBJECT_0;
     }
     // SAFETY: a live client.
     let _ = unsafe { stream.client.Stop() };

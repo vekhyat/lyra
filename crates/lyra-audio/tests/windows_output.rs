@@ -172,3 +172,88 @@ fn a_tone_comes_out_whole_and_at_its_level() {
     }
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Plays the tone, calls `act` with the player, and gives what was heard with its rate.
+fn play_and(name: &str, volume: f32, act: impl FnOnce(&Player)) -> (u32, Vec<f32>) {
+    let file = std::env::temp_dir().join(format!("lyra-{name}-{}.wav", std::process::id()));
+    std::fs::write(&file, tone(48_000)).unwrap();
+    let ear = std::thread::spawn(|| listen(Duration::from_secs(5)));
+    std::thread::sleep(Duration::from_millis(500));
+    let output = Output {
+        volume,
+        ..Output::default()
+    };
+    let player = Player::open(&file, output).unwrap();
+    act(&player);
+    player.wait().unwrap();
+    let _ = std::fs::remove_file(file);
+    ear.join().unwrap()
+}
+
+#[test]
+#[ignore = "plays through the default audio output"]
+fn a_pause_loses_nothing_and_repeats_nothing() {
+    let (rate, heard) = play_and("pause", 1.0, |player| {
+        std::thread::sleep(Duration::from_millis(700));
+        player.pause();
+        std::thread::sleep(Duration::from_millis(800));
+        player.resume();
+    });
+    let cycles = cycles(&heard, FROM / 2.0);
+    let silence = heard.iter().skip(cycles[0].0).take(rate as usize * 2);
+    let quiet = silence.filter(|s| s.abs() < 1e-4).count() as f64 / f64::from(rate);
+    println!("{} cycles, {quiet:.3} s of silence", cycles.len());
+    let whole = (TONE * SECS) as usize;
+    // Windows fades the restarted stream in, so its first cycles may be too quiet to count.
+    assert!(
+        (whole - 5..=whole + 1).contains(&cycles.len()),
+        "{}",
+        cycles.len()
+    );
+    assert!((0.7..1.0).contains(&quiet), "paused for {quiet} s");
+    // The tone gets louder all the way, so nothing was played out of order. The pause cuts one
+    // cycle short.
+    let drops = cycles.windows(2).filter(|w| w[1].1 < w[0].1 - 0.02);
+    assert!(drops.count() <= 1);
+}
+
+#[test]
+#[ignore = "plays through the default audio output"]
+fn a_song_muted_while_paused_resumes_in_silence() {
+    let (rate, heard) = play_and("mute", 1.0, |player| {
+        std::thread::sleep(Duration::from_millis(700));
+        player.pause();
+        std::thread::sleep(Duration::from_millis(400));
+        player.set_volume(0.0);
+        player.resume();
+    });
+    let last = heard.iter().rposition(|s| s.abs() > 0.001).unwrap();
+    let first = heard.iter().position(|s| s.abs() > 0.001).unwrap();
+    let secs = (last - first) as f64 / f64::from(rate);
+    println!("heard {secs:.3} s from first to last sound");
+    assert!(secs < 0.9, "sound came back after muting: {secs} s");
+}
+
+/// Nothing can listen in on an exclusive stream, so this checks its length alone.
+#[test]
+#[ignore = "plays through the default audio output"]
+fn an_exclusive_song_pauses_and_plays_to_its_end() {
+    let file = std::env::temp_dir().join(format!("lyra-exclusive-{}.wav", std::process::id()));
+    std::fs::write(&file, tone(48_000)).unwrap();
+    let output = Output {
+        exclusive: true,
+        ..Output::default()
+    };
+    let begun = Instant::now();
+    let player = Player::open(&file, output).unwrap();
+    std::thread::sleep(Duration::from_millis(700));
+    player.pause();
+    std::thread::sleep(Duration::from_millis(800));
+    player.resume();
+    let frames = player.wait().unwrap();
+    let took = begun.elapsed().as_secs_f64();
+    let _ = std::fs::remove_file(file);
+    println!("{frames} frames in {took:.3} s");
+    assert_eq!(frames, 96_000);
+    assert!((SECS + 0.7..SECS + 1.3).contains(&took), "took {took} s");
+}
