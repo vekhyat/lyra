@@ -171,6 +171,9 @@ struct Stream {
     buffer: u32,
     /// Frames to ask the decoder for at once: what it has ready when playback starts.
     most: u32,
+    /// How long the last frame handed over takes to come out: through the buffer, then through
+    /// Windows' mixer and the device.
+    drain: Duration,
     exclusive: bool,
 }
 
@@ -201,9 +204,12 @@ impl Stream {
             (shared(&device, output, rate, channels)?, Samples::Wide)
         };
         // SAFETY: an initialised client and a live event.
-        let (render, buffer) = unsafe {
+        let (render, buffer, delay) = unsafe {
             client.SetEventHandle(event.0)?;
-            (client.GetService()?, client.GetBufferSize()?)
+            let mut period = 0;
+            client.GetDevicePeriod(Some(&mut period), None)?;
+            let delay = client.GetStreamLatency()? + period;
+            (client.GetService()?, client.GetBufferSize()?, delay)
         };
         Ok(Stream {
             id: devices::id(&device)?,
@@ -213,6 +219,8 @@ impl Stream {
             samples,
             buffer,
             most: prefill_frames(rate) as u32,
+            drain: crate::frames_time(buffer.into(), rate)
+                + Duration::from_nanos(delay.max(0) as u64 * 100),
             exclusive: output.exclusive,
         })
     }
@@ -479,9 +487,7 @@ fn play(
             return Ok(Some((stream.name, rest)));
         }
         if shared.ended.load(Ordering::Acquire) {
-            // The end of the song is in the device's buffer: let it play out.
-            let buffered = crate::frames_time(stream.buffer.into(), rate);
-            if ended.get_or_insert_with(Instant::now).elapsed() >= buffered {
+            if ended.get_or_insert_with(Instant::now).elapsed() >= stream.drain {
                 break;
             }
         } else if playing && last_progress.elapsed() > TIMEOUT {

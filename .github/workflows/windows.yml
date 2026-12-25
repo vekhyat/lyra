@@ -72,6 +72,8 @@ jobs:
       # Runners have no sound card. This installs a virtual one.
       - uses: LABSN/sound-ci-helpers@19599c3a177e6420c061a473b5aa63d1bc73c925 # v1
       - run: cargo test -p lyra-audio --test windows_output -- --ignored --nocapture
+        env:
+          RUST_LOG: warn
 
   package:
     name: Zip and installer

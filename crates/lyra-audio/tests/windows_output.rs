@@ -15,11 +15,18 @@ use windows::Win32::System::Com::{
 
 const TONE: f64 = 441.0;
 
-/// Two seconds of a half-scale tone as a 16-bit stereo WAV file.
+const SECS: f64 = 2.0;
+/// The tone's level at its start and its end. It grows evenly, so a level tells the time.
+const FROM: f64 = 0.2;
+const TO: f64 = 0.8;
+
+/// The tone as a 16-bit stereo WAV file.
 fn tone(rate: u32) -> Vec<u8> {
     let data: Vec<u8> = (0..rate * 2)
         .flat_map(|i| {
-            let s = (TAU * TONE * f64::from(i) / f64::from(rate)).sin() * 16_384.0;
+            let t = f64::from(i) / f64::from(rate);
+            let level = FROM + (TO - FROM) * t / SECS;
+            let s = (TAU * TONE * t).sin() * level * 32_767.0;
             let s = (s as i16).to_le_bytes();
             [s[0], s[1], s[0], s[1]]
         })
@@ -49,6 +56,12 @@ fn listen(time: Duration) -> (u32, Vec<f32>) {
         let device = all.GetDefaultAudioEndpoint(eRender, eMultimedia).unwrap();
         let client: IAudioClient = device.Activate(CLSCTX_ALL, None).unwrap();
         let format = client.GetMixFormat().unwrap();
+        // A stream that plays nothing keeps the device running before and after the tone. There
+        // is nothing to hear from a device at rest, nor from one that is just starting.
+        let idle: IAudioClient = device.Activate(CLSCTX_ALL, None).unwrap();
+        idle.Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 10_000_000, 0, format, None)
+            .unwrap();
+        idle.Start().unwrap();
         let (rate, channels) = ((*format).nSamplesPerSec, (*format).nChannels as usize);
         assert_eq!({ (*format).wBitsPerSample }, 32);
         client
@@ -81,24 +94,25 @@ fn listen(time: Duration) -> (u32, Vec<f32>) {
     }
 }
 
-/// The loud part of `heard`: its level, pitch and length.
-fn measure(rate: u32, heard: &[f32]) -> (f64, f64, f64) {
-    let loud = |s: &&f32| s.abs() > 0.01;
-    let start = heard.iter().position(|s| loud(&s)).unwrap_or(0);
-    let end = heard.iter().rposition(|s| loud(&s)).unwrap_or(0);
-    let part = &heard[start..end.max(start)];
-    let level = part.iter().map(|&s| f64::from(s).powi(2)).sum::<f64>() / part.len().max(1) as f64;
-    let rises = part
+/// Where each cycle of the tone starts in `heard`, and its highest sample.
+fn cycles(heard: &[f32]) -> Vec<(usize, f64)> {
+    let starts: Vec<usize> = heard
         .windows(2)
-        .filter(|w| w[0] < 0.0 && w[1] >= 0.0)
-        .count();
-    let secs = part.len() as f64 / f64::from(rate);
-    (level.sqrt(), rises as f64 / secs, secs)
+        .enumerate()
+        .filter(|(_, w)| w[0] <= 0.0 && w[1] > 0.0)
+        .map(|(i, _)| i + 1)
+        .collect();
+    let peak = |a: usize, b: usize| heard[a..b].iter().fold(0f32, |m, &s| m.max(s));
+    starts
+        .windows(2)
+        .map(|w| (w[0], f64::from(peak(w[0], w[1]))))
+        .filter(|&(_, peak)| peak > 0.001)
+        .collect()
 }
 
 #[test]
 #[ignore = "plays through the default audio output"]
-fn a_tone_comes_out_at_its_pitch_level_and_length() {
+fn a_tone_comes_out_whole_and_at_its_level() {
     let _ = env_logger::try_init();
     for d in output_devices().unwrap() {
         println!("{d:?}");
@@ -119,21 +133,41 @@ fn a_tone_comes_out_at_its_pitch_level_and_length() {
         let frames = Player::open(&file, output).unwrap().wait().unwrap();
         let took = begun.elapsed().as_secs_f64();
         let (heard_rate, heard) = ear.join().unwrap();
-        let (level, pitch, secs) = measure(heard_rate, &heard);
+        let gain = f64::from(lyra_audio::volume_gain(volume));
+        // The moment of the song a cycle belongs to, by its level.
+        let time = |peak: f64| (peak / gain - FROM) / (TO - FROM) * SECS;
+        let cycles = cycles(&heard);
+        let (first, last) = (cycles[0], cycles[cycles.len() - 1]);
+        let took_heard = (last.0 - first.0) as f64 / f64::from(heard_rate);
         println!(
-            "{rate} Hz at volume {volume}: {frames} frames in {took:.2} s; heard {secs:.2} s of \
-             {pitch:.1} Hz at {level:.4}"
+            "{rate} Hz at volume {volume}: {frames} frames in {took:.3} s; heard {} cycles over \
+             {took_heard:.3} s, from {:.3} s to {:.3} s of the song",
+            cycles.len(),
+            time(first.1),
+            time(last.1)
         );
+        let length = f64::from(heard_rate) / TONE;
+        for w in cycles.windows(2) {
+            let step = (w[1].0 - w[0].0) as f64;
+            let jump = time(w[1].1) - time(w[0].1);
+            if (step - length).abs() > 2.0 || jump.abs() > 0.02 {
+                println!(
+                    "  at {:.3} s of the song: a cycle of {step} samples, then {jump:+.3} s",
+                    time(w[0].1)
+                );
+            }
+        }
         assert_eq!(frames, u64::from(rate) * 2);
         assert!((1.9..3.0).contains(&took), "took {took} s");
-        assert!((1.95..2.05).contains(&secs), "heard {secs} s");
-        assert!((pitch - TONE).abs() < 2.0, "heard {pitch} Hz");
-        // A half-scale sine, times the slider's cubic gain.
-        let expected = 0.5 / 2_f64.sqrt() * f64::from(lyra_audio::volume_gain(volume));
+        // Every cycle, at the right level from the first to the last, and no gap in between.
+        let whole = (TONE * SECS) as usize;
         assert!(
-            (level / expected - 1.0).abs() < 0.05,
-            "{level} vs {expected}"
+            (whole - 2..=whole).contains(&cycles.len()),
+            "{}",
+            cycles.len()
         );
+        assert!(time(first.1).abs() < 0.02 && (time(last.1) - SECS).abs() < 0.02);
+        assert!((took_heard - SECS).abs() < 0.01, "heard {took_heard} s");
     }
     let _ = std::fs::remove_dir_all(dir);
 }
