@@ -16,6 +16,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # Panic messages name their file and line without debug info, and the caches are smaller.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
 concurrency:
   group: ci-${{ inputs.ref || github.ref }}
   cancel-in-progress: true
@@ -42,72 +46,115 @@ jobs:
       - name: Android linker runs on older processors
         run: bash scripts/check-cpu.sh android
 
-  rust:
-    name: Rust workspace
+  # Clippy, the tests and the build without default features share no compiled code, so each
+  # has its own job and its own, smaller Cargo cache. The first job defines the setup steps.
+  clippy:
+    name: Rust format and Clippy
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    permissions:
+    permissions: &rust-permissions
       contents: read
       actions: write # the Cargo cache
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - &checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
           ref: ${{ inputs.ref }}
-      - name: System libraries
+      - &start-libraries
+        name: Start installing the system libraries
         # PipeWire for audio; Wayland, X11, xkbcommon, Vulkan and fontconfig for the Rune UI;
-        # a D-Bus session for the MPRIS test.
+        # a D-Bus session for the MPRIS test. In the background, while the toolchain and the
+        # Cargo cache download.
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential pkg-config \
-            libpipewire-0.3-dev libclang-dev libwayland-dev libx11-dev libxkbcommon-dev \
-            libvulkan-dev libfontconfig1-dev dbus
-      - name: Toolchain version
+          (
+            status=0
+            { sudo apt-get update && sudo apt-get install -y --no-install-recommends \
+              build-essential pkg-config libpipewire-0.3-dev libclang-dev libwayland-dev \
+              libx11-dev libxkbcommon-dev libvulkan-dev libfontconfig1-dev dbus; } || status=$?
+            echo "$status" > "$RUNNER_TEMP/apt.status"
+          ) > "$RUNNER_TEMP/apt.log" 2>&1 &
+      - &toolchain-version
+        name: Toolchain version
         id: toolchain
         run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+      - &toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ steps.toolchain.outputs.channel }}
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - &cargo-cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # Pull request and tag caches push main's out of the 10 GB limit, so only main saves.
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - &wait-for-libraries
+        name: Wait for the system libraries
+        run: |
+          until [ -s "$RUNNER_TEMP/apt.status" ]; do sleep 0.2; done
+          cat "$RUNNER_TEMP/apt.log"
+          exit "$(cat "$RUNNER_TEMP/apt.status")"
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
-      - name: MPRIS over D-Bus
-        run: dbus-run-session -- cargo test -p lyra-mpris -- --include-ignored
 
-  # Its own job, so it runs beside the workspace checks and keeps its own Cargo cache:
-  # these features rebuild most dependencies.
+  test:
+    name: Rust tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions: *rust-permissions
+    steps:
+      - *checkout
+      - *start-libraries
+      - *toolchain-version
+      - *toolchain
+      - *cargo-cache
+      - *wait-for-libraries
+      - name: Build the tests
+        run: |
+          set -o pipefail # or a test that does not compile would only be left out
+          cargo test --workspace --no-run --message-format=json-render-diagnostics |
+            jq -r 'select(.reason == "compiler-artifact" and .profile.test and .executable)
+              | [.executable, (.manifest_path | rtrimstr("/Cargo.toml"))] | @tsv' > "$RUNNER_TEMP/tests"
+          [ -s "$RUNNER_TEMP/tests" ] || { echo "Cargo built no tests" >&2; exit 1; }
+      # `cargo test --workspace` would run these one after another.
+      - name: Run every test binary at once
+        run: |
+          names=() pids=()
+          while IFS=$'\t' read -r binary crate; do
+            # From the crate's folder, as Cargo does.
+            (cd "$crate" && CARGO_MANIFEST_DIR="$crate" exec "$binary") \
+              > "$RUNNER_TEMP/test-${#pids[@]}.log" 2>&1 &
+            pids+=($!)
+            names+=("${crate##*/}: ${binary##*/}")
+          done < "$RUNNER_TEMP/tests"
+          failed=0
+          for i in "${!pids[@]}"; do
+            status=0
+            wait "${pids[$i]}" || status=$?
+            echo "::group::${names[$i]} (exit status $status)"
+            cat "$RUNNER_TEMP/test-$i.log"
+            echo "::endgroup::"
+            if [ "$status" != 0 ]; then
+              echo "::error::${names[$i]} failed"
+              failed=1
+            fi
+          done
+          exit "$failed"
+      - run: cargo test --workspace --doc
+      - name: MPRIS over D-Bus
+        run: dbus-run-session -- cargo test --workspace --test dbus -- --include-ignored
+
   app-no-default-features:
     name: App without default features
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    permissions:
-      contents: read
-      actions: write # the Cargo cache
+    permissions: *rust-permissions
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-          ref: ${{ inputs.ref }}
-      - name: System libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential pkg-config \
-            libpipewire-0.3-dev libclang-dev libwayland-dev libx11-dev libxkbcommon-dev \
-            libvulkan-dev libfontconfig1-dev
-      - name: Toolchain version
-        id: toolchain
-        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
-        with:
-          toolchain: ${{ steps.toolchain.outputs.channel }}
-          components: clippy
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - *checkout
+      - *start-libraries
+      - *toolchain-version
+      - *toolchain
+      - *cargo-cache
+      - *wait-for-libraries
       - run: cargo clippy --no-default-features -p lyra-app --all-targets -- -D warnings
       - run: cargo test --no-default-features -p lyra-app --bin lyra
