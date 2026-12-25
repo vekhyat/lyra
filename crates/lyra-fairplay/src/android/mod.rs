@@ -190,10 +190,10 @@ unsafe fn borrow<'a>(s: *const c_char) -> Option<&'a CStr> {
 /// The path [`crate::path_cstring`] made `s` from.
 fn path(s: &CStr) -> PathBuf {
     #[cfg(unix)]
-    let path = std::os::unix::ffi::OsStrExt::from_bytes(s.to_bytes());
+    let path = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(s.to_bytes());
     #[cfg(windows)]
-    let path: &str = &s.to_string_lossy();
-    PathBuf::from(<_ as AsRef<std::ffi::OsStr>>::as_ref(path))
+    let path = s.to_string_lossy().into_owned();
+    path.into()
 }
 
 /// The table `lib.rs` calls through: the same seam the tests fill with mocks.

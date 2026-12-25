@@ -915,7 +915,7 @@ impl Client {
             return Err(false);
         }
         // SAFETY: a live key context; `data` is an exclusive buffer of at least `whole` bytes.
-        let decrypt = || unsafe {
+        let mut decrypt = || unsafe {
             (self.apple.decrypt_sample)(
                 ctx,
                 SAMPLE_SELECTOR,
@@ -928,7 +928,7 @@ impl Client {
         let rc = decrypt();
         // The guard also makes this thread one that Android code can run on.
         #[cfg(windows)]
-        let rc = call("decrypt", decrypt).map_err(|_| false)?;
+        let rc = call("decrypt", &mut decrypt).map_err(|_| false)?;
         check_decrypt_rc(rc, whole)
     }
 
