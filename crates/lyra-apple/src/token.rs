@@ -342,7 +342,8 @@ fn write_cache_at(path: &Path, token: &str, exp: u64) -> std::io::Result<()> {
     use std::io::Write;
     tmp.write_all(&body)?;
     tmp.as_file().sync_all()?;
-    tmp.persist(path).map_err(|e| e.error)?;
+    // Not `persist`: on Windows that fails while anything has the old file open.
+    std::fs::rename(tmp.into_temp_path(), path)?;
     Ok(())
 }
 

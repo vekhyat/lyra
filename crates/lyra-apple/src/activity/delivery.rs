@@ -99,7 +99,8 @@ impl Queue {
         }
         serde_json::to_writer(&mut tmp, self)?;
         tmp.as_file().sync_all()?;
-        tmp.persist(path).map_err(|e| e.error)?;
+        // Not `persist`: on Windows that fails while anything has the old file open.
+        fs::rename(tmp.into_temp_path(), path)?;
         Ok(())
     }
 

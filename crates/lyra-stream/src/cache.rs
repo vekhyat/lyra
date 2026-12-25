@@ -132,7 +132,8 @@ fn atomic_write_inner(
     if sync {
         temp.as_file().sync_all()?;
     }
-    temp.persist(path).map_err(|e| e.error)?;
+    // Not `persist`: on Windows that fails while anything has the old file open.
+    fs::rename(temp.into_temp_path(), path)?;
     if sync {
         crate::folder::sync(parent)?;
     }
@@ -597,6 +598,20 @@ mod tests {
         assert!(old.lookup(0).bytes.is_some());
         assert!(new.lookup(0).bytes.is_none());
         assert_eq!(old.cache.trim(0).unwrap(), 0);
+    }
+
+    #[test]
+    fn a_file_is_replaced_while_someone_reads_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("index");
+        atomic_write(&path, |file| file.write_all(b"old")).unwrap();
+        let mut reader = File::open(&path).unwrap();
+        atomic_write(&path, |file| file.write_all(b"new")).unwrap();
+        let mut seen = Vec::new();
+        reader.read_to_end(&mut seen).unwrap();
+        assert_eq!(seen, b"old");
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]

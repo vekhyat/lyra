@@ -207,7 +207,8 @@ fn atomic_write_private(
     }
     write(temp.as_file_mut())?;
     temp.as_file().sync_all()?;
-    temp.persist(path).map_err(|e| e.error)?;
+    // Not `persist`: on Windows that fails while anything has the old file open.
+    fs::rename(temp.into_temp_path(), path)?;
     crate::folder::sync(parent)?;
     Ok(())
 }
@@ -848,6 +849,8 @@ fn save_plain_pack(
         }
     }
     file.sync_all()?;
+    // Windows renames no folder that has an open file in it.
+    drop(file);
     let mut song = track.song;
     song.enhanced_hls = None;
     let receipt = Receipt {
@@ -949,6 +952,8 @@ fn save_stream_pack(
         ));
     }
     file.sync_all()?;
+    // Windows renames no folder that has an open file in it.
+    drop(file);
     let Track {
         mut song,
         mut variant,
