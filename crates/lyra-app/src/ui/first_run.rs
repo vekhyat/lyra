@@ -28,8 +28,10 @@ pub fn view(s: &Lyra, t: Theme) -> El {
     } else if let Some(p) = progress.filter(|_| s.settings.installing) {
         let total = p.total.load(std::sync::atomic::Ordering::Acquire);
         let done = p.done.load(std::sync::atomic::Ordering::Acquire);
-        if total == 0 {
+        if done == 0 {
             Cow::Borrowed("Connecting…")
+        } else if total == 0 {
+            Cow::Owned(format!("{:.1} MB", done as f64 / 1_000_000.0))
         } else {
             Cow::Owned(format!(
                 "{:.1} of {:.1} MB",

@@ -391,7 +391,8 @@ fn cap_timeout(configured: Option<Duration>, cap: Duration) -> Option<Duration> 
     Some(configured.map_or(cap, |d| d.min(cap)))
 }
 
-/// Asks the first source for every file's size, so the bar can show bytes from the start.
+/// Asks the first source for every file's size, so the bar can show bytes from the start. The
+/// total stays unknown unless every size is known.
 fn sizes(
     agent: &ureq::Agent,
     sources: &[&str],
@@ -434,13 +435,12 @@ fn sizes(
         }
     };
 
+    let total = AtomicU64::new(0);
     match probe(todo[0].1) {
-        Ok(Some(len)) => {
-            progress.total.fetch_add(len, Ordering::AcqRel);
-        }
+        Ok(Some(len)) => total.fetch_add(len, Ordering::AcqRel),
         Ok(None) => return SizeProbe::Skipped,
         Err(()) => return SizeProbe::Unreachable,
-    }
+    };
 
     let aborted = AtomicBool::new(false);
     run_parallel(&todo[1..], |&(_, name)| {
@@ -449,14 +449,16 @@ fn sizes(
         }
         match probe(name) {
             Ok(Some(len)) => {
-                progress.total.fetch_add(len, Ordering::AcqRel);
+                total.fetch_add(len, Ordering::AcqRel);
             }
-            Ok(None) => {}
-            Err(()) => {
+            Ok(None) | Err(()) => {
                 aborted.store(true, Ordering::Release);
             }
         }
     });
+    if !aborted.into_inner() {
+        progress.total.store(total.into_inner(), Ordering::Release);
+    }
     SizeProbe::Ok
 }
 
@@ -470,7 +472,6 @@ fn fetch_one(
     progress: &Progress,
 ) -> Result<(), DownloadError> {
     let target = dest.join(name);
-    let mut counted_total = false;
     let mut last_err = DownloadError::Transport("no download sources configured".into());
     for source in sources {
         if progress.cancelled.load(Ordering::Acquire) {
@@ -491,7 +492,6 @@ fn fetch_one(
             hash,
             progress,
             &mut kept,
-            &mut counted_total,
         );
         match result {
             Ok(()) => {
@@ -546,7 +546,6 @@ fn download(
     hash: &str,
     progress: &Progress,
     kept: &mut u64,
-    counted_total: &mut bool,
 ) -> Result<(), DownloadError> {
     let mut response = agent
         .get(url)
@@ -554,13 +553,6 @@ fn download(
         .map_err(|err| DownloadError::Transport(err.to_string()))?;
     if response.status() != 200 {
         return Err(DownloadError::Status(response.status().as_u16()));
-    }
-    if !*counted_total
-        && progress.total.load(Ordering::Acquire) == 0
-        && let Some(len) = response.body().content_length()
-    {
-        progress.total.fetch_add(len, Ordering::AcqRel);
-        *counted_total = true;
     }
     let mut body = response.body_mut().as_reader();
     stream_verified(&mut body, file, hash, MAX_BYTES, progress, true, kept)
@@ -711,6 +703,23 @@ mod tests {
         let probe = sizes(&test_agent(None), &[&source], &todo, &progress);
         assert!(probe == SizeProbe::Ok);
         assert_eq!(progress.total.load(Ordering::Acquire), 30);
+        server.join().unwrap();
+
+        // The connection fails after two answers.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let source = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            for _ in 0..2 {
+                serve_http_requests(listener.accept().unwrap().0, b"0123456789");
+            }
+        });
+        let progress = Progress::default();
+        sizes(&test_agent(None), &[&source], &todo, &progress);
+        assert_eq!(
+            progress.fraction(),
+            None,
+            "a part is not shown as the whole"
+        );
         server.join().unwrap();
     }
 
