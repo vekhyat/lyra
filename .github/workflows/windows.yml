@@ -52,6 +52,7 @@ jobs:
       - name: Draw the app on mock data
         if: ${{ !cancelled() }}
         run: |
+          cargo build -p lyra-app
           mkdir -p snaps
           target/debug/lyra.exe --snap snaps/home.png --scene home-playing --size 1440x900 --scale 1 --settle
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
