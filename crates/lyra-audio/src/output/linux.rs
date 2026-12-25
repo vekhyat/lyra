@@ -1,7 +1,7 @@
 //! Playback through PipeWire.
 
 use super::{
-    FeedSync, Interrupted, PendingGains, RenderState, ResetOnDrop, RtState, ScheduledGain, TIMEOUT,
+    FeedSync, Interrupted, PendingGains, ResetOnDrop, RtState, ScheduledGain, TIMEOUT,
     latency_frames,
 };
 use crate::{Controls, EqFilter, Error, Output, Result, VocalReducer, devices, lock, rates};
