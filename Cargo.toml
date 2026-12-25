@@ -4,6 +4,7 @@ members = [
     "crates/lyra-core",
     "crates/lyra-audio",
     "crates/lyra-stream",
+    "crates/lyra-bionic",
     "crates/lyra-fairplay",
     "crates/lyra-player",
     "crates/lyra-apple",

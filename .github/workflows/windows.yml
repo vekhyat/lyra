@@ -1,0 +1,37 @@
+name: Windows
+
+on:
+  push:
+    branches: [feat/windows]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  android-libraries:
+    name: Apple's Android libraries run
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # Downloaded from their pinned source and checked by hash, as Lyra does on first launch.
+      # They stay on this runner: no artifact, no cache.
+      - name: FairPlay libraries
+        run: |
+          mkdir -p "$RUNNER_TEMP/stubs"
+          touch "$RUNNER_TEMP"/stubs/{libandroid,libOpenSLES,libdl}.so
+          sh scripts/fetch-fairplay-libs.sh --dest "$RUNNER_TEMP/lib64" --stubs "$RUNNER_TEMP/stubs"
+      - name: Load them
+        run: cargo run -p lyra-bionic --example load -- "$RUNNER_TEMP/lib64"
