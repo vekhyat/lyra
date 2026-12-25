@@ -128,6 +128,8 @@ fn main() {
                 .key_equivalent("mod+n".parse().expect("mod+n"))
                 .keys_first(),
         );
+    #[cfg(windows)]
+    let first_size = !launch_mini && placement.is_none();
     if let Some(p) = placement {
         app = app.window_placement(p);
     }
@@ -135,6 +137,13 @@ fn main() {
     if !headless {
         let wh_handle = handle.clone();
         app = app.on_window(move |wh| {
+            // Windows opens the default size even on a screen that is smaller. Rune keeps a
+            // resize inside the screen.
+            #[cfg(windows)]
+            if first_size {
+                wh.resize_instant(initial_size);
+                wh.center();
+            }
             let wh = wh.clone();
             wh_handle.update_if(move |s, _| {
                 s.set_window_handle(wh);
