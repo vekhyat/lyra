@@ -476,6 +476,8 @@ mod tests {
             connection.is_some()
         });
         let (stream, _) = connection.unwrap();
+        // On Windows it takes after the listener.
+        stream.set_nonblocking(false).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(3)))
             .unwrap();

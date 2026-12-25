@@ -2888,6 +2888,8 @@ mod tests {
                 Err(e) => panic!("missing upload request: {e}"),
             }
         };
+        // On Windows it takes after the listener.
+        socket.set_nonblocking(false).unwrap();
         socket.set_read_timeout(Some(PROMPT)).unwrap();
         let first = BufReader::new(&socket).lines().next().unwrap().unwrap();
         assert_eq!(first, "GET /upload HTTP/1.1");
@@ -4053,6 +4055,8 @@ mod tests {
                     thread::sleep(Duration::from_millis(2));
                     continue;
                 };
+                // On Windows it takes after the listener.
+                let _ = socket.set_nonblocking(false);
                 let _ = socket.set_read_timeout(Some(PROMPT));
                 let headers: Vec<String> = BufReader::new(&socket)
                     .lines()

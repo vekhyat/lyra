@@ -1628,7 +1628,11 @@ mod tests {
                 let deadline = Instant::now() + Duration::from_secs(5);
                 loop {
                     match listener.accept() {
-                        Ok((socket, _)) => return Some(socket),
+                        Ok((socket, _)) => {
+                            // On Windows it takes after the listener.
+                            socket.set_nonblocking(false).unwrap();
+                            return Some(socket);
+                        }
                         Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                             if Instant::now() >= deadline {
                                 return None;
