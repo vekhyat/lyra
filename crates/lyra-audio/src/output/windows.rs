@@ -658,6 +658,8 @@ fn play(
             last_check = Instant::now();
             if let Ok(id) = devices::default_device(&all).and_then(|d| devices::id(&d))
                 && id != stream.id
+                // A device that was unplugged pauses the song, below, instead of moving it.
+                && stream.check().is_ok()
             {
                 // The next song asks the list what this output can play.
                 devices::invalidate_cache();
@@ -667,6 +669,8 @@ fn play(
                     let _ = unsafe { stream.client.Stop() };
                     stream = next;
                     playing = false;
+                    // The song may have been paused or stopped while the device opened.
+                    continue;
                 }
             }
         }
