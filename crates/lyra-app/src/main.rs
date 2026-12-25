@@ -2,6 +2,8 @@
 //!
 //! `lyra --mock` runs entirely on `lyra_core::mock`. Debug builds also take Rune's headless
 //! flags (`--snap`, `--tree`, `--script`, `--scene`); see `crates/lyra-app/README.md`.
+// Windows opens a terminal beside a program that doesn't say it needs none.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod account;
 mod app;
@@ -45,6 +47,10 @@ fn main() {
     rune::set_app_id(lyra_core::DESKTOP_ID);
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     let headless = rune::is_headless();
+    #[cfg(windows)]
+    if !headless {
+        notify::register();
+    }
     let extra = rune::extra_args();
     let mock =
         extra.iter().any(|a| a == "--mock") || (headless && !extra.iter().any(|a| a == "--real"));

@@ -1,4 +1,5 @@
-//! Desktop notifications on track change (`org.freedesktop.Notifications` over D-Bus on Linux)
+//! Desktop notifications on track change (`org.freedesktop.Notifications` over D-Bus on Linux,
+//! toasts on Windows)
 //! and window-title formatting.
 //!
 //! Notifications are off by default, suppressed whenever Lyra's window is focused or running
@@ -119,10 +120,45 @@ impl Notifier {
                 log::warn!("could not spawn notification worker: {e}");
             }
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(windows)]
+        {
+            let be = be.clone();
+            if let Err(e) = rune::task::spawn("notify", move || post_toast(&be, notice)) {
+                log::warn!("could not spawn notification worker: {e}");
+            }
+        }
+        #[cfg(not(any(target_os = "linux", windows)))]
         {
             let _ = (be, notice);
         }
+    }
+}
+
+/// Tells Windows who Lyra is: the name and icon on its notifications and media controls, and
+/// what groups its windows on the taskbar. Call before a window opens.
+#[cfg(windows)]
+pub fn register() {
+    let mut identity = rune_notify::Identity::new("dev.lyra.apple-music", "Lyra");
+    let icon = std::env::current_exe().map(|exe| exe.with_file_name("lyra.ico"));
+    if let Some(icon) = icon.ok().filter(|i| i.is_file()) {
+        identity = identity.icon(icon);
+    }
+    if let Err(e) = rune_notify::register(&identity) {
+        log::warn!("notifications are unavailable: {e}");
+    }
+}
+
+#[cfg(windows)]
+fn post_toast(be: &Backend, notice: TrackNotice) {
+    // One id for all songs: a new one takes the place of the last.
+    let mut toast = rune_notify::Notification::new("track", notice.title).body(notice.body);
+    if let Some(url) = &notice.art_url
+        && let Ok(cover) = be.catalog.image(url)
+    {
+        toast = toast.avatar(rune_notify::NotificationImage::jpeg(cover));
+    }
+    if !rune_notify::post(&toast) {
+        log::debug!("Windows took no notification");
     }
 }
 

@@ -2114,6 +2114,7 @@ dependencies = [
  "lyra-player",
  "lyra-scrobble",
  "rune",
+ "rune-notify",
  "rustix 1.1.6",
  "serde",
  "serde_json",
@@ -2121,6 +2122,7 @@ dependencies = [
  "tempfile",
  "unicode-segmentation",
  "ureq",
+ "winresource",
  "zbus",
 ]
 
@@ -2157,6 +2159,15 @@ dependencies = [
  "rustfft",
  "symphonia",
  "thiserror 2.0.21",
+ "windows",
+]
+
+[[package]]
+name = "lyra-bionic"
+version = "0.6.6"
+dependencies = [
+ "log",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2190,9 +2201,11 @@ name = "lyra-fairplay"
 version = "0.6.6"
 dependencies = [
  "cc",
+ "env_logger",
  "libc",
  "libloading",
  "log",
+ "lyra-bionic",
  "lyra-core",
  "lyra-stream",
  "serde_json",
@@ -2208,6 +2221,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "windows",
  "zbus",
 ]
 
@@ -3849,6 +3863,27 @@ dependencies = [
 name = "rune-motion"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=c7334ad92ccd848688370863d20e89cd46e67790#c7334ad92ccd848688370863d20e89cd46e67790"
+
+[[package]]
+name = "rune-notify"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=c7334ad92ccd848688370863d20e89cd46e67790#c7334ad92ccd848688370863d20e89cd46e67790"
+dependencies = [
+ "async-channel",
+ "async-io",
+ "block2 0.6.2",
+ "futures-lite",
+ "jni-sys 0.3.1",
+ "js-sys",
+ "objc2 0.6.5",
+ "rune-core",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "windows",
+ "windows-core",
+ "windows-registry",
+ "zbus",
+]
 
 [[package]]
 name = "rune-paint"
@@ -5830,6 +5865,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "winresource"
+version = "0.1.31"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0986a8b1d586b7d3e4fe3d9ea39fb451ae22869dcea4aa109d287a374d866087"
+dependencies = [
+ "toml",
+ "version_check",
 ]
 
 [[package]]

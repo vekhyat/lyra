@@ -517,7 +517,8 @@ pub fn run(s: &mut Lyra, tx: &mut Tx, target: &MenuTarget, id: &str) {
 
 /// Opens the menu for `target` under the element keyed `anchor`.
 pub fn open(s: &mut Lyra, tx: &mut Tx, target: MenuTarget, anchor: String) {
-    if !rune::popup_menu_supported() {
+    // The system draws the menu on macOS and Windows. Tests look at Lyra's own.
+    if cfg!(test) || !rune::popup_menu_supported() {
         s.menu = Some(OpenMenu { target, anchor });
         return;
     }

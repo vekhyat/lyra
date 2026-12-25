@@ -525,6 +525,7 @@ mod frame_tests {
         assert_eq!(frame_pref(true), WindowFrame::Lyra);
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn frame_choice_follows_runes_decision() {
         // KDE Plasma, Hyprland, Sway, niri, X11: the desktop's frame, which Lyra's can replace.
