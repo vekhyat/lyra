@@ -172,8 +172,8 @@ fn set_current(block: *mut Block) {
 /// not export the function that goes through it when a thread ends.
 static KEYS: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
 
-/// `pthread_key_create`. A key is the number of one of the thread's words, which is how Bionic's
-/// `pthread_getspecific` and `pthread_setspecific` find its value.
+/// `pthread_key_create`. A key is the number of one of the thread's words, which is where Bionic's
+/// `pthread_getspecific` looks for its value.
 pub(crate) unsafe extern "sysv64" fn key_create(out: *mut c_int, destructor: usize) -> c_int {
     let mut keys = crate::lock(&KEYS);
     let key = FIRST_KEY + keys.len();
@@ -198,23 +198,38 @@ pub(crate) extern "sysv64" fn key_delete(key: c_int) -> c_int {
     }
 }
 
+/// `pthread_setspecific`. Bionic's refuses keys that are not in its own list.
+pub(crate) extern "sysv64" fn key_set(key: c_int, value: usize) -> c_int {
+    let index = (key as usize).wrapping_sub(FIRST_KEY);
+    if index >= crate::lock(&KEYS).len() {
+        return EINVAL;
+    }
+    // SAFETY: a word of the running thread's own block.
+    unsafe { (*current()).slots[key as usize] = value };
+    0
+}
+
 /// Runs the destructors of this thread's `pthread_key_t` values, again while they set new ones,
 /// but at most four times, as Bionic does.
 fn clean_keys() {
     let block = current();
     for _ in 0..4 {
         let mut ran = false;
-        let keys = crate::lock(&KEYS).clone();
-        for (key, destructor) in (FIRST_KEY..).zip(keys) {
+        for key in FIRST_KEY..SLOTS {
             // SAFETY: a word of the running thread's own block.
-            let value = unsafe { std::mem::take(&mut (*block).slots[key]) };
-            if value != 0 && destructor != 0 {
-                // SAFETY: the function given for this key, with a value set for it.
-                unsafe {
-                    std::mem::transmute::<usize, extern "sysv64" fn(usize)>(destructor)(value)
-                };
-                ran = true;
+            let value = unsafe { (*block).slots[key] };
+            // Looked up one at a time: a destructor may delete the next key.
+            let destructor = crate::lock(&KEYS).get(key - FIRST_KEY).copied();
+            let destructor = destructor.unwrap_or(0);
+            if value == 0 || destructor == 0 {
+                continue;
             }
+            // SAFETY: as above, and the function given for this key, with a value set for it.
+            unsafe {
+                (*block).slots[key] = 0;
+                std::mem::transmute::<usize, extern "sysv64" fn(usize)>(destructor)(value)
+            };
+            ran = true;
         }
         if !ran {
             return;
@@ -495,8 +510,7 @@ mod tests {
             CLEANED.fetch_add(value, Ordering::SeqCst);
         }
         extern "sysv64" fn body(value: usize) -> usize {
-            // SAFETY: the running thread's own block.
-            unsafe { (*current()).slots[KEY.load(Ordering::SeqCst)] = value };
+            assert_eq!(key_set(KEY.load(Ordering::SeqCst) as c_int, value), 0);
             value + 1
         }
 
@@ -529,6 +543,6 @@ mod tests {
             .join()
             .unwrap();
         assert_eq!(CLEANED.load(Ordering::SeqCst), 42);
-        assert_eq!(key_delete(3), EINVAL);
+        assert_eq!((key_delete(3), key_set(3, 1)), (EINVAL, EINVAL));
     }
 }

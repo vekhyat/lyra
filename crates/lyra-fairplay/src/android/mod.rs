@@ -445,6 +445,18 @@ mod live_load_tests {
         });
         assert!(thrown.is_err());
 
+        // The C++ runtime keeps this per thread, under a `pthread_key_t`.
+        let globals = android.symbol(c"__cxa_get_globals").expect("C++ runtime");
+        let globals = || {
+            // SAFETY: takes nothing and gives the running thread's own object.
+            guarded(|| unsafe {
+                std::mem::transmute::<*mut c_void, android_fn!(type fn() -> usize)>(globals)()
+            })
+        };
+        let here = globals().expect("a value of this thread");
+        assert_ne!(here, 0);
+        assert_eq!(globals().unwrap(), here, "kept between calls");
+
         let cfg = client::Config {
             base_dir: &tmp.0,
             device_info: "Music/4.9/Android/10/Samsung S9/7663313/en-US/en-US/dc28071e981c439e",
