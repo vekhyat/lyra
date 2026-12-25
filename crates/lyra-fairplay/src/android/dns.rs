@@ -42,6 +42,7 @@ pub struct AddrInfo {
 
 /// Android's numbers for address families and sockets, which are Linux's.
 const AF_INET: c_int = 2;
+#[cfg(any(windows, test))]
 const AF_INET6: c_int = 10;
 const SOCK_STREAM: c_int = 1;
 /// The sizes of `sockaddr_in` and `sockaddr_in6`.
