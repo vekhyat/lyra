@@ -28,6 +28,26 @@ macro_rules! apple {
         }
 
         impl Apple {
+            /// Stands in for Apple's libraries: every function aborts until a test replaces it.
+            #[cfg(all(test, target_arch = "x86_64"))]
+            pub fn fake() -> Apple {
+                unsafe extern "sysv64" fn unexpected() {
+                    std::process::abort()
+                }
+                Apple {
+                    $(
+                        // SAFETY: never returns, so its signature does not matter.
+                        $name: unsafe {
+                            std::mem::transmute::<unsafe extern "sysv64" fn(), android_fn!(type fn($($arg),*) $(-> $ret)?)>(unexpected)
+                        },
+                    )*
+                    config_block: std::ptr::null(),
+                    dialog_response_block: std::ptr::null(),
+                    credentials_response_block: std::ptr::null(),
+                    http_message_block: std::ptr::null(),
+                }
+            }
+
             pub fn resolve(android: &Android) -> Result<Apple, String> {
                 Ok(Apple {
                     $(
@@ -74,6 +94,9 @@ apple! {
     request_context_storefront = "_ZNK17storeservicescore14RequestContext20storeFrontIdentifierERKNSt6__ndk110shared_ptrINS_6URLBagEEE": fn(*mut StdString<'static>, P, Sp);
     request_context_fairplay = "_ZN17storeservicescore14RequestContext8fairPlayEv": fn(*mut SharedPtr, P);
     fairplay_subscription_status = "_ZN17storeservicescore8FairPlay21getSubscriptionStatusEv": fn(P) -> StdVector;
+    subscription_request_new = "_ZN17storeservicescore19SubscriptionRequestC2ERKNSt6__ndk110shared_ptrINS_14RequestContextEEE": fn(P, Sp);
+    subscription_request_offline_slot = "_ZN17storeservicescore19SubscriptionRequest24setRequestingOfflineSlotEb": fn(P, c_int);
+    subscription_request_run = "_ZN17storeservicescore19SubscriptionRequest3runEv": fn(P);
 
     // ── Sign-in ─────────────────────────────────────────────────────────────
     presentation_make_shared = "_ZNSt6__ndk110shared_ptrIN20androidstoreservices28AndroidPresentationInterfaceEE11make_sharedIJEEES3_DpOT_": fn(*mut SharedPtr);

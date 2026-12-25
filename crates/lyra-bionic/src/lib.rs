@@ -29,7 +29,7 @@ mod thread;
 pub use elf::{Hooks, Library, load};
 pub use fs::{random, unix_path};
 pub use mem::{calloc, free, malloc};
-pub use thread::guarded;
+pub use thread::{guarded, init};
 
 use std::sync::{Mutex, MutexGuard};
 

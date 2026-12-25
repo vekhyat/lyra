@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 type P = *mut c_void;
 
@@ -34,6 +34,9 @@ const KEY_FORMAT: &CStr = c"com.apple.streamingkeydelivery";
 const KEY_VERSION: &CStr = c"1";
 /// How old a key may be to be kept for offline playback without asking for a new one.
 const RECENT_KEY: Duration = Duration::from_secs(60 * 60);
+/// The shortest time between two requests for an offline slot. Short enough for the last try of
+/// [`crate::FairPlay::save_key`] to ask again: right after a sign-in the first can be too early.
+const SLOT_RETRY: Duration = Duration::from_secs(3);
 const KEY_SERVER: &CStr = c"https://play.itunes.apple.com/WebObjects/MZPlay.woa/music/fps";
 const BUNDLE_VERSION: &CStr = c"Music/4.9 Android/10 model/Samsung S9 build/7663313 (dt:66)";
 
@@ -119,6 +122,8 @@ pub struct Client {
     prefetch: Mutex<Option<usize>>,
     /// The persistent keys Apple made lately, by [`saved_key_name`], and when.
     made_keys: Mutex<HashMap<String, (SystemTime, String)>>,
+    /// When [`Self::offline_slot`] last asked Apple.
+    slot_asked: Mutex<Option<Instant>>,
     /// Serializes calls into Apple's FairPlay code: key opens, decrypts, playlist requests
     /// and the lease refresh, which frees every key context.
     calls: Mutex<()>,
@@ -207,6 +212,7 @@ impl Client {
             lease_requested: AtomicBool::new(!offline_only),
             prefetch: Mutex::new(None),
             made_keys: Mutex::default(),
+            slot_asked: Mutex::default(),
             calls: Mutex::new(()),
             epoch: AtomicU32::new(0),
             tokens: Mutex::new(()),
@@ -456,6 +462,45 @@ impl Client {
             downloads_allowed(&status)
         })
         .unwrap_or(false)
+    }
+
+    /// Whether this device holds one of the account's offline slots, asking Apple for one if
+    /// not. Without it, the library only makes keys that work online, and opens no `.m4p` file
+    /// offline.
+    ///
+    /// The library asks by itself after each lease answer. On a new device the first time is too
+    /// early, right after the sign-in, and the next is when the lease is renewed 15 minutes later.
+    fn offline_slot(&self) -> bool {
+        if self.subscription_downloads() {
+            return true;
+        }
+        if lock(&self.slot_asked).is_some_and(|at| at.elapsed() < SLOT_RETRY) {
+            return false;
+        }
+        let a = self.apple;
+        // SAFETY: zeroed storage for a SubscriptionRequest, which needs well under 1 KiB.
+        let request = unsafe { calloc(1, 1024) };
+        if request.is_null() {
+            return false;
+        }
+        let _ = call("offline slot request", || {
+            // SAFETY: the request context lives for the process. The request imports Apple's
+            // answer itself.
+            unsafe {
+                (a.subscription_request_new)(request, &self.req_ctx);
+                (a.subscription_request_offline_slot)(request, 1);
+                (a.subscription_request_run)(request);
+            }
+        });
+        // Counted from the end: a slow request must not be followed by the next at once.
+        *lock(&self.slot_asked) = Some(Instant::now());
+        let given = self.subscription_downloads();
+        if given {
+            log::info!("Apple gave this device an offline slot");
+        } else {
+            log::warn!("Apple gave this device no offline slot; downloads need a connection");
+        }
+        given
     }
 
     fn has_saved_tokens(&self) -> bool {
@@ -776,7 +821,7 @@ impl Client {
     pub fn save_key(&self, adam: &CStr, uri: &CStr) -> Option<u64> {
         if uri.to_bytes().starts_with(FILE_KEY.as_bytes()) {
             // An `.m4p` file's key URI is its license.
-            return Some(unix_secs(SystemTime::now()));
+            return self.offline_slot().then(|| unix_secs(SystemTime::now()));
         }
         let name = saved_key_name(adam, uri);
         let path = self.base_dir.join(OFFLINE_KEYS).join(&name);
@@ -790,7 +835,8 @@ impl Client {
         let recent = || lock(&self.made_keys).get(&name).cloned();
         let recent = || recent().filter(|(at, _)| is_recent(*at));
         let made = recent().or_else(|| {
-            if !self.ready("offline key") {
+            // Offline Mode may have come on while Apple answered.
+            if !self.ready("offline key") || !self.offline_slot() || self.is_offline() {
                 return None;
             }
             let _calls = lock(&self.calls);
@@ -1522,6 +1568,140 @@ mod tests {
         assert_eq!(from_hex(""), Some(Vec::new()));
         assert_eq!(from_hex("1"), None);
         assert_eq!(from_hex("zz"), None);
+    }
+
+    /// A FairPlay session on a stand-in for Apple's libraries that, like them, makes offline
+    /// keys only while the device holds an offline slot. Its functions follow the x86-64 ABI.
+    #[cfg(target_arch = "x86_64")]
+    mod offline_slot {
+        use super::*;
+        use crate::tests::{TempDir, serial};
+        use std::sync::atomic::{AtomicI32, AtomicUsize};
+
+        /// The state of the account's second subscription record: 1 is online only, 3 is a slot.
+        static STATE: AtomicI32 = AtomicI32::new(1);
+        /// What a request for a slot makes of it.
+        static ANSWER: AtomicI32 = AtomicI32::new(3);
+        static SLOT_REQUESTS: AtomicUsize = AtomicUsize::new(0);
+        const URI: &CStr = c"skd://itunes.apple.com/P42/s1/e1";
+
+        unsafe extern "sysv64" fn fairplay(out: *mut SharedPtr, _: P) {
+            let obj = ptr::dangling_mut::<u64>().cast();
+            // SAFETY: the caller's out slot.
+            unsafe { *out = SharedPtr { obj, ctrl: obj } };
+        }
+
+        unsafe extern "sysv64" fn status(_: P) -> StdVector {
+            let records = [1, 1, 1, i64::from(STATE.load(Ordering::SeqCst))];
+            StdVector::borrowed(Box::leak(Box::new(records)))
+        }
+
+        unsafe extern "sysv64" fn request_new(_: P, _: *const SharedPtr) {}
+        unsafe extern "sysv64" fn request_offline_slot(_: P, on: c_int) {
+            assert_eq!(on, 1);
+        }
+        unsafe extern "sysv64" fn request_run(_: P) {
+            SLOT_REQUESTS.fetch_add(1, Ordering::SeqCst);
+            STATE.store(ANSWER.load(Ordering::SeqCst), Ordering::SeqCst);
+        }
+
+        type Str = *const StdString<'static>;
+        #[allow(clippy::too_many_arguments)]
+        unsafe extern "sysv64" fn persistent_key(
+            out: *mut SharedPtr,
+            _: P,
+            _: Str,
+            _: Str,
+            _: Str,
+            _: Str,
+            _: Str,
+            _: Str,
+            _: Str,
+            _: Str,
+        ) {
+            let key = Box::into_raw(Box::new(StdString::owned("a key"))).cast();
+            // SAFETY: the caller's out slot.
+            unsafe {
+                *out = SharedPtr {
+                    obj: key,
+                    ctrl: key,
+                }
+            };
+        }
+
+        unsafe extern "sysv64" fn key_is_offline(_: P) -> u8 {
+            u8::from(STATE.load(Ordering::SeqCst) == 3)
+        }
+
+        fn signed_in(dir: &TempDir, answer: i32) -> Client {
+            STATE.store(1, Ordering::SeqCst);
+            ANSWER.store(answer, Ordering::SeqCst);
+            SLOT_REQUESTS.store(0, Ordering::SeqCst);
+            crate::session::write_session_ready(&dir.0).unwrap();
+            #[cfg(windows)]
+            lyra_bionic::init().unwrap();
+            let mut apple = Apple::fake();
+            apple.request_context_fairplay = fairplay;
+            apple.fairplay_subscription_status = status;
+            apple.subscription_request_new = request_new;
+            apple.subscription_request_offline_slot = request_offline_slot;
+            apple.subscription_request_run = request_run;
+            apple.foothill_persistent_key = persistent_key;
+            apple.key_is_offline = key_is_offline;
+            Client {
+                apple: Box::leak(Box::new(apple)),
+                req_ctx: SharedPtr::NULL,
+                guid: SharedPtr::NULL,
+                lease: ptr::null_mut(),
+                foothill: ptr::null_mut(),
+                base_dir: dir.0.clone(),
+                download_method: AtomicBool::new(false),
+                offline_mode: AtomicBool::new(false),
+                lease_requested: AtomicBool::new(true),
+                prefetch: Mutex::default(),
+                made_keys: Mutex::default(),
+                slot_asked: Mutex::default(),
+                calls: Mutex::default(),
+                epoch: AtomicU32::new(0),
+                tokens: Mutex::default(),
+                tokens_saved: AtomicBool::new(false),
+            }
+        }
+
+        #[test]
+        fn the_first_download_after_a_sign_in_keeps_an_offline_key() {
+            let _serial = serial();
+            let dir = TempDir::new("offline-slot");
+            let client = signed_in(&dir, 3);
+            // The song was streamed first, with a key that only works online.
+            assert!(client.request_key(c"42", URI).is_some());
+
+            assert!(client.save_key(c"42", URI).is_some());
+            assert!(client.save_key(c"43", URI).is_some());
+            let kept = |adam| dir.0.join(OFFLINE_KEYS).join(saved_key_name(adam, URI));
+            assert_eq!(fs::read(kept(c"42")).unwrap(), b"a key");
+            assert_eq!(fs::read(kept(c"43")).unwrap(), b"a key");
+            assert_eq!(SLOT_REQUESTS.load(Ordering::SeqCst), 1);
+
+            client.set_offline_mode(true);
+            assert_eq!(client.save_key(c"44", URI), None);
+        }
+
+        #[test]
+        fn a_file_needs_a_slot_to_count_as_playable_offline() {
+            let _serial = serial();
+            let dir = TempDir::new("offline-slot-file");
+            let license = CString::new(format!("{FILE_KEY}00:00")).unwrap();
+            assert!(signed_in(&dir, 3).save_key(c"42", &license).is_some());
+
+            // Every slot of the account is taken. Trying again does not ask Apple each time.
+            let client = signed_in(&dir, 1);
+            for _ in 0..4 {
+                assert_eq!(client.save_key(c"42", &license), None);
+                assert_eq!(client.save_key(c"42", URI), None);
+            }
+            assert_eq!(SLOT_REQUESTS.load(Ordering::SeqCst), 1);
+        }
     }
 
     #[test]

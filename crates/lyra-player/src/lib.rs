@@ -920,6 +920,9 @@ impl NativePlayback {
         if let Some(account) = &account {
             wire_eviction_hook(account, store.as_ref());
             account.restore();
+            if let Some(store) = store.clone().filter(|_| !offline_mode) {
+                downloads::keep_missing_keys_later(store, account.clone());
+            }
         }
         Self::with_parts(account, store, offline_mode, LoudnessCache::system())
     }

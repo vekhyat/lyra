@@ -643,7 +643,7 @@ impl Lyra {
             Page::Library(LibTab::Songs) => self.load_library_songs(),
             Page::Library(LibTab::MadeForYou) => self.load_made_for_you(),
             Page::Library(LibTab::Playlists) => self.load_library_playlists(),
-            Page::Library(LibTab::Downloaded) => self.load_downloads(),
+            Page::Library(LibTab::Downloaded) => self.refresh_downloads(),
             Page::Album(id) => self.load_album(id),
             Page::Playlist(id) => self.load_playlist(id),
             Page::SmartPlaylist(id) => self.ensure_smart_playlist_sources(id),

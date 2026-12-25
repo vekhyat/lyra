@@ -82,7 +82,7 @@ fn new_tid() -> i32 {
 }
 
 /// Takes the two thread-local words. Call before any Android code is patched or run.
-pub(crate) fn init() -> Result<(), String> {
+pub fn init() -> Result<(), String> {
     if WORDS.get().is_some() {
         return Ok(());
     }
