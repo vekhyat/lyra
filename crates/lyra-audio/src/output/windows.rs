@@ -4,12 +4,15 @@
 //! An exclusive stream has the device to itself, at the song's own rate and unmixed.
 
 use super::{
-    FeedSync, Interrupted, PendingGains, ResetOnDrop, ReturnedRt, RtState, ScheduledGain, TIMEOUT,
-    prefill_frames,
+    FeedSync, Interrupted, PendingGains, RenderState, ResetOnDrop, ReturnedRt, RtState,
+    ScheduledGain, TIMEOUT, prefill_frames, render_frames,
 };
 use crate::devices::{self, Com};
-use crate::{Controls, EqFilter, Error, Output, Result, VocalReducer, lock, volume_gain};
-use rtrb::Consumer;
+use crate::{
+    Controls, EqFilter, Equalizer, Error, GainNormalizer, Output, Result, SingAlongSettings,
+    VocalReducer, lock, volume_gain,
+};
+use rtrb::{Consumer, Producer, RingBuffer};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -64,9 +67,10 @@ impl Drop for Event {
 pub(crate) struct Waker(Arc<Event>);
 
 impl Waker {
-    pub(crate) fn wake(&self) {
+    /// Named like the sender that does this for PipeWire.
+    pub(crate) fn send(&self, (): ()) -> windows::core::Result<()> {
         // SAFETY: a live event.
-        let _ = unsafe { SetEvent(self.0.0) };
+        unsafe { SetEvent(self.0.0) }
     }
 }
 
@@ -381,6 +385,171 @@ impl Ramp<'_> {
     }
 }
 
+/// The control loop's side of the settings that change while a song plays.
+struct Settings {
+    norm: (Producer<(bool, f32)>, u64),
+    sing: (Producer<SingAlongSettings>, u64),
+    eq: (Producer<Option<Equalizer>>, u64),
+}
+
+impl Settings {
+    /// Hands changed settings to the realtime thread, which takes them up at its next buffer.
+    fn sync(&mut self, controls: &Controls) {
+        let version = controls.loudness_version.load(Ordering::Acquire);
+        if version != self.norm.1 && self.norm.0.push(controls.effective_loudness()).is_ok() {
+            self.norm.1 = version;
+        }
+        let version = controls.sing_along_version.load(Ordering::Acquire);
+        if version != self.sing.1 && self.sing.0.push(controls.sing_along()).is_ok() {
+            self.sing.1 = version;
+        }
+        let version = controls.equalizer_version.load(Ordering::Acquire);
+        if version != self.eq.1 && self.eq.0.push(controls.equalizer()).is_ok() {
+            self.eq.1 = version;
+        }
+    }
+}
+
+impl RtState {
+    /// The realtime side of a stream, the way to change its settings, and where its unplayed
+    /// audio goes when it is dropped.
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        rate: u32,
+        channels: usize,
+        reader: Consumer<i32>,
+        gain_sched_rx: Consumer<ScheduledGain>,
+        pending_gains: PendingGains,
+        mut vocal_reducer: VocalReducer,
+        mut eq: EqFilter,
+        sync: Arc<FeedSync>,
+        controls: &Controls,
+    ) -> (RtState, Settings, Rc<Cell<Option<ReturnedRt>>>) {
+        let norm_seen = controls.loudness_version.load(Ordering::Acquire);
+        let (norm_enabled, norm_gain_db) = controls.effective_loudness();
+        let normalizer = GainNormalizer::new(rate, norm_enabled, norm_gain_db);
+        let (norm_tx, norm_rx) = RingBuffer::<(bool, f32)>::new(16);
+
+        let sing_seen = controls.sing_along_version.load(Ordering::Acquire);
+        vocal_reducer.set(controls.sing_along());
+        controls.sing_along_bypassed.store(
+            vocal_reducer.is_source_bypassed(channels),
+            Ordering::Release,
+        );
+        let (sing_tx, sing_rx) = RingBuffer::<SingAlongSettings>::new(16);
+
+        let eq_seen = controls.equalizer_version.load(Ordering::Acquire);
+        eq.set(controls.equalizer().as_ref());
+        let (eq_tx, eq_rx) = RingBuffer::<Option<Equalizer>>::new(16);
+
+        let returned = Rc::new(Cell::new(None));
+        let state = RtState {
+            reader: Some(reader),
+            gain_sched_rx: Some(gain_sched_rx),
+            pending_gains,
+            returned: returned.clone(),
+            channels,
+            norm_rx,
+            normalizer,
+            sing_rx,
+            vocal_reducer: Some(vocal_reducer),
+            sing_along_bypassed: controls.sing_along_bypassed.clone(),
+            eq_rx,
+            eq: Some(eq),
+            shared: Arc::new(RenderState::new(sync, controls.submitted.clone())),
+        };
+        let settings = Settings {
+            norm: (norm_tx, norm_seen),
+            sing: (sing_tx, sing_seen),
+            eq: (eq_tx, eq_seen),
+        };
+        (state, settings, returned)
+    }
+
+    /// What the PipeWire callback in `render_stream` does for one buffer; keep them alike. Fills
+    /// `dst`, whole frames of interleaved little-endian 32-bit samples, with the next
+    /// audio, or with silence while there is none.
+    fn fill(&mut self, dst: &mut [u8]) {
+        let rt = self;
+        let s = &rt.shared;
+        let stride = rt.channels * size_of::<i32>();
+        let n = dst.len() / stride;
+        // Apply any queued live Sound Check, Sing-Along, and EQ updates before writing samples.
+        let mut latest_norm = None;
+        while let Ok(next_norm) = rt.norm_rx.pop() {
+            latest_norm = Some(next_norm);
+        }
+        if let Some((enabled, gain_db)) = latest_norm {
+            rt.normalizer.set(enabled, gain_db);
+        }
+        if let Some(gain_rx) = rt.gain_sched_rx.as_mut() {
+            rt.pending_gains.drain_from(gain_rx);
+        }
+        let vocal = rt
+            .vocal_reducer
+            .as_mut()
+            .expect("vocal reducer lives until disconnect");
+        let mut latest_sing = None;
+        while let Ok(next_sing) = rt.sing_rx.pop() {
+            latest_sing = Some(next_sing);
+        }
+        if let Some(next_sing) = latest_sing {
+            vocal.set(next_sing);
+            rt.sing_along_bypassed
+                .store(vocal.is_source_bypassed(rt.channels), Ordering::Relaxed);
+        }
+        let mut latest_eq = None;
+        while let Ok(next_eq) = rt.eq_rx.pop() {
+            latest_eq = Some(next_eq);
+        }
+        let eq = rt.eq.as_mut().expect("equalizer lives until disconnect");
+        if let Some(next_eq) = latest_eq {
+            eq.set(next_eq.as_ref());
+        }
+        if s.hold.load(Ordering::Acquire) {
+            // Pausing: buffers still queued are dropped when the stream goes inactive, so let
+            // those be silence.
+            dst.fill(0);
+            s.held.fetch_add(1, Ordering::Release);
+            return;
+        }
+        let reader = rt.reader.as_mut().expect("reader lives until disconnect");
+        let available = reader.slots() / rt.channels;
+        let finished = s.sync.done.load(Ordering::Acquire);
+        if available < vocal.frames_needed(eq.frames_needed(n), rt.channels) && !finished {
+            // Transient decoder/network stall: output silence without consuming
+            // a partial quantum so we do not glitch mid-buffer or abort the track.
+            dst.fill(0);
+            s.underruns.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        let frame_cursor = s.frames.load(Ordering::Relaxed);
+        let written_frames = render_frames(
+            reader,
+            rt.channels,
+            frame_cursor,
+            finished,
+            &mut rt.pending_gains,
+            &mut rt.normalizer,
+            vocal,
+            eq,
+            dst,
+        );
+        rt.sing_along_bypassed
+            .store(vocal.is_source_bypassed(rt.channels), Ordering::Relaxed);
+        // Complete the last buffer with silence, outside the source frames.
+        dst[written_frames * stride..].fill(0);
+        s.frames.fetch_add(written_frames as u64, Ordering::Release);
+        if s.sync.done.load(Ordering::Acquire)
+            && reader.slots() < rt.channels
+            && vocal.held_frames() == 0
+            && eq.held_frames() == 0
+        {
+            s.ended.store(true, Ordering::Release);
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_stream(
     rate: u32,
@@ -397,8 +566,8 @@ pub(super) fn render_stream(
     let _com = Com::new();
     // SAFETY: an unnamed event that resets itself.
     let event = Arc::new(Event(unsafe { CreateEventW(None, false, false, None) }?));
-    *lock(&controls.waker) = Some(Waker(event.clone()));
-    let _wake_guard = ResetOnDrop(&controls.waker);
+    *lock(&controls.wake_tx) = Some(Waker(event.clone()));
+    let _wake_guard = ResetOnDrop(&controls.wake_tx);
     let (rt, settings, returned) = RtState::new(
         rate,
         usize::from(channels).max(1),
@@ -431,7 +600,7 @@ fn play(
     channels: u8,
     output: &Output,
     mut rt: RtState,
-    mut settings: super::Settings,
+    mut settings: Settings,
     returned: Rc<Cell<Option<ReturnedRt>>>,
     event: &Event,
     controls: &Controls,

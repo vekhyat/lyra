@@ -21,7 +21,7 @@ use crate::lock;
 use std::collections::HashMap;
 use std::ffi::{CStr, c_char, c_int, c_void};
 #[cfg(unix)]
-use std::mem::zeroed;
+use std::mem::{size_of, zeroed};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::ptr;
 use std::sync::Mutex;
@@ -546,6 +546,36 @@ fn probe(
     (good, dead)
 }
 
+#[cfg(unix)]
+/// Writes `addr` as a `sockaddr_in` or `sockaddr_in6` into zeroed storage at `dst` and
+/// returns its byte length.
+///
+/// # Safety
+/// `dst` points to at least `size_of::<libc::sockaddr_in>()` (IPv4) or
+/// `size_of::<libc::sockaddr_in6>()` (IPv6) properly aligned zeroed writable bytes.
+unsafe fn write_sockaddr(addr: SocketAddr, dst: *mut u8) -> usize {
+    match addr {
+        SocketAddr::V4(a) => {
+            // SAFETY: caller guarantees `dst` is aligned and sized for sockaddr_in.
+            let sin = unsafe { &mut *dst.cast::<libc::sockaddr_in>() };
+            sin.sin_family = libc::AF_INET as libc::sa_family_t;
+            sin.sin_port = a.port().to_be();
+            sin.sin_addr.s_addr = u32::from(*a.ip()).to_be();
+            size_of::<libc::sockaddr_in>()
+        }
+        SocketAddr::V6(a) => {
+            // SAFETY: caller guarantees `dst` is aligned and sized for sockaddr_in6.
+            let sin6 = unsafe { &mut *dst.cast::<libc::sockaddr_in6>() };
+            sin6.sin6_family = libc::AF_INET6 as libc::sa_family_t;
+            sin6.sin6_port = a.port().to_be();
+            sin6.sin6_addr.s6_addr = a.ip().octets();
+            sin6.sin6_scope_id = a.scope_id();
+            size_of::<libc::sockaddr_in6>()
+        }
+    }
+}
+
+#[cfg(windows)]
 /// Writes `addr` as Linux's `sockaddr_in` or `sockaddr_in6` into zeroed storage at `dst` and
 /// returns its byte length.
 ///
