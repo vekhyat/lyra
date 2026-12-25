@@ -968,18 +968,21 @@ impl Lyra {
                     String::new()
                 };
                 self.show_toast(format!(
-                    "Loaded {loaded} custom font{}{} from ~/.config/lyra/fonts.",
+                    "Loaded {loaded} custom font{}{} from {}.",
                     if loaded == 1 { "" } else { "s" },
-                    suffix
+                    suffix,
+                    settings_folder!("fonts")
                 ));
             } else if skipped > 0 {
                 self.show_info_toast(format!(
-                    "No valid font files loaded ({skipped} skipped) from ~/.config/lyra/fonts."
+                    "No valid font files loaded ({skipped} skipped) from {}.",
+                    settings_folder!("fonts")
                 ));
             } else {
-                self.show_info_toast(
-                    "No font files found — drop .ttf, .otf, or .ttc files into ~/.config/lyra/fonts.",
-                );
+                self.show_info_toast(format!(
+                    "No font files found — drop .ttf, .otf, or .ttc files into {}.",
+                    settings_folder!("fonts")
+                ));
             }
         }
     }

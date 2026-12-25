@@ -498,7 +498,10 @@ fn theme_palette_section(s: &Lyra, t: Theme) -> El {
                 .gap(2.0)
                 .child(kit::label("Color theme", theme::BODY, t.text))
                 .child(kit::label_wrap(
-                    "Choose Standard for System, Light, or Dark mode, or a curated or JSON palette (~/.config/lyra/themes).",
+                    format!(
+                        "Choose Standard for System, Light, or Dark mode, or a curated or JSON palette ({}).",
+                        settings_folder!("themes")
+                    ),
                     theme::SMALL,
                     t.text3,
                 )),
@@ -875,7 +878,10 @@ fn custom_font_section(s: &Lyra, t: Theme) -> El {
         .center_y()
         .child(font_heading(
             "Your own font",
-            "Type the name of an installed font, or put .ttf, .otf or .ttc files in ~/.config/lyra/fonts and reload.",
+            &format!(
+                "Type the name of an installed font, or put .ttf, .otf or .ttc files in {} and reload.",
+                settings_folder!("fonts")
+            ),
             t,
         ))
         .child(

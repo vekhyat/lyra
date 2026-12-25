@@ -5,6 +5,17 @@
 // Windows opens a terminal beside a program that doesn't say it needs none.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+/// A folder of Lyra's settings, as people find it.
+macro_rules! settings_folder {
+    ($name:literal) => {
+        if cfg!(windows) {
+            concat!(r"%APPDATA%\lyra\", $name)
+        } else {
+            concat!("~/.config/lyra/", $name)
+        }
+    };
+}
+
 mod account;
 mod app;
 mod art;
