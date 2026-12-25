@@ -4,6 +4,7 @@
 
 use lyra_audio::{Output, Player, output_devices};
 use std::f64::consts::TAU;
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use windows::Win32::Media::Audio::{
     AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, IAudioCaptureClient, IAudioClient,
@@ -14,6 +15,13 @@ use windows::Win32::System::Com::{
 };
 
 const TONE: f64 = 441.0;
+
+/// The tests take turns: an exclusive stream shuts every other one out.
+static DEVICE: Mutex<()> = Mutex::new(());
+
+fn device() -> MutexGuard<'static, ()> {
+    DEVICE.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 const SECS: f64 = 2.0;
 /// The tone's level at its start and its end. It grows evenly, so a level tells the time.
@@ -114,6 +122,7 @@ fn cycles(heard: &[f32], least: f64) -> Vec<(usize, f64)> {
 #[test]
 #[ignore = "plays through the default audio output"]
 fn a_tone_comes_out_whole_and_at_its_level() {
+    let _turn = device();
     let _ = env_logger::try_init();
     for d in output_devices().unwrap() {
         println!("{d:?}");
@@ -193,6 +202,7 @@ fn play_and(name: &str, volume: f32, act: impl FnOnce(&Player)) -> (u32, Vec<f32
 #[test]
 #[ignore = "plays through the default audio output"]
 fn a_pause_loses_nothing_and_repeats_nothing() {
+    let _turn = device();
     let (rate, heard) = play_and("pause", 1.0, |player| {
         std::thread::sleep(Duration::from_millis(700));
         player.pause();
@@ -220,6 +230,7 @@ fn a_pause_loses_nothing_and_repeats_nothing() {
 #[test]
 #[ignore = "plays through the default audio output"]
 fn a_song_muted_while_paused_resumes_in_silence() {
+    let _turn = device();
     // Resumed after the device has stopped, and while the pause is still on its way.
     for pause in [400, 20] {
         let (rate, heard) = play_and("mute", 1.0, |player| {
@@ -244,6 +255,7 @@ fn a_song_muted_while_paused_resumes_in_silence() {
 #[test]
 #[ignore = "plays through the default audio output"]
 fn an_exclusive_song_pauses_and_plays_to_its_end() {
+    let _turn = device();
     let file = std::env::temp_dir().join(format!("lyra-exclusive-{}.wav", std::process::id()));
     std::fs::write(&file, tone(48_000)).unwrap();
     let output = Output {
