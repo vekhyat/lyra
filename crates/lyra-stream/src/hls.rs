@@ -17,6 +17,15 @@ const MAX_PLAYLIST_BYTES: u64 = 4 << 20;
 /// first segment. It is opened under adam id "0" instead of the track's id.
 pub const PREFETCH_KEY: &str = "skd://itunes.apple.com/P000000000/s1/e1";
 
+/// Starts the key URI of an `.m4p` file: its two license blobs follow in hexadecimal,
+/// separated by a colon.
+pub const FILE_KEY: &str = "sinf:";
+
+/// Whether `uri` names a key that Apple's FairPlay library opens.
+pub fn is_fairplay_key(uri: &str) -> bool {
+    uri.starts_with("skd://") || uri.starts_with(FILE_KEY)
+}
+
 /// One `EXT-X-STREAM-INF` entry of a master playlist.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Variant {
@@ -429,6 +438,13 @@ impl CbcsMedia {
         let total: f64 = self.durations.iter().filter(|d| **d > 0.0).sum();
         (total * 1000.0 + 0.5) as u64
     }
+}
+
+/// Splits what FairPlay answered for a song without a playlist: the address of its `.m4p`
+/// file, with the key as the URL's fragment.
+pub(crate) fn split_file_url(url: &str) -> Option<(&str, &str)> {
+    url.split_once('#')
+        .filter(|(_, key)| key.starts_with(FILE_KEY))
 }
 
 /// "0" for [`PREFETCH_KEY`] (case-insensitive), else `adam_id`.

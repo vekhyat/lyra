@@ -1,7 +1,8 @@
 //! Streaming fragmented-MP4 (ISO-BMFF) reader for Apple Music ALAC and AAC.
 //!
 //! Reads the init segment (`ftyp`/`moov`) and then `moof`+`mdat` pairs from any
-//! [`std::io::Read`] without seeking. Every size read from the file is bounded:
+//! [`std::io::Read`] without seeking. An `.m4p` file has one `mdat` and lists its frames in
+//! the `moov` instead ([`FrameIndex`]); the reader cuts it into fragments of its own. Every size read from the file is bounded:
 //! malformed input yields [`crate::Error::Mp4`], never a panic or a huge allocation.
 
 use std::io::Read;
@@ -15,6 +16,10 @@ const MAX_BOX: u64 = 64 << 20;
 const MAX_BOX_PREALLOC: u64 = 2 << 20;
 /// Most samples accepted in one fragment.
 const MAX_SAMPLES: usize = 1 << 18;
+/// Most frames accepted in one unfragmented file: a day of AAC.
+const MAX_FRAMES: usize = 1 << 22;
+/// Frames per fragment of an unfragmented file, 10 seconds of 44.1 kHz AAC like Apple's HLS.
+const FRAMES_PER_SEGMENT: usize = 430;
 /// Top-level boxes read while looking for `moov`.
 const MAX_INIT_BOXES: usize = 64;
 /// PIFF 1.1 SampleEncryptionBox user type.
@@ -114,6 +119,45 @@ pub struct Init {
     /// Apple Sound Check (`iTunNORM`) loudness metadata from `moov -> udta -> meta -> ilst -> ----`,
     /// when present in the init segment.
     pub sound_check: Option<SoundCheck>,
+    /// The frames of an unfragmented file. None for a stream of fragments.
+    pub index: Option<FrameIndex>,
+}
+
+/// Where the frames of an unfragmented file are, from its sample tables.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FrameIndex {
+    /// File offset of the first frame. The others follow it without gaps.
+    start: u64,
+    /// (bytes, duration in timescale units) of each frame.
+    frames: Vec<(u32, u32)>,
+}
+
+/// About ten seconds of an unfragmented file.
+pub(crate) struct Segment<'a> {
+    pub offset: u64,
+    pub len: u64,
+    /// In timescale units, like `duration`.
+    pub decode_time: u64,
+    pub duration: u64,
+    frames: &'a [(u32, u32)],
+}
+
+impl FrameIndex {
+    pub(crate) fn segments(&self) -> impl Iterator<Item = Segment<'_>> {
+        let (mut offset, mut decode_time) = (self.start, 0);
+        self.frames.chunks(FRAMES_PER_SEGMENT).map(move |frames| {
+            let segment = Segment {
+                offset,
+                len: frames.iter().map(|f| u64::from(f.0)).sum(),
+                decode_time,
+                duration: frames.iter().map(|f| u64::from(f.1)).sum(),
+                frames,
+            };
+            offset += segment.len;
+            decode_time += segment.duration;
+            segment
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -200,6 +244,13 @@ impl<R: Read> Reader<R> {
                 let mut body = Vec::new();
                 reader.read_box_into(h.typ, h.body, &mut body)?;
                 reader.init = parse_moov(&body)?;
+                if let Some(index) = &reader.init.index
+                    && index.start < reader.pos
+                {
+                    return Err(Error::Unavailable(
+                        "an MP4 file with its audio before its index".into(),
+                    ));
+                }
                 return Ok(reader);
             }
             reader.skip_body(&h)?;
@@ -325,6 +376,9 @@ impl<R: Read> Reader<R> {
         incremental: bool,
         data_buf: &mut Vec<u8>,
     ) -> Result<Option<Fragment>> {
+        if self.init.index.is_some() {
+            return self.read_indexed(incremental, data_buf);
+        }
         let mut moof_start: Option<u64> = None;
         loop {
             let Some(h) = self.read_header()? else {
@@ -388,6 +442,54 @@ impl<R: Read> Reader<R> {
                 }
             }
         }
+    }
+
+    /// The next segment of an unfragmented file as a fragment.
+    fn read_indexed(
+        &mut self,
+        incremental: bool,
+        data_buf: &mut Vec<u8>,
+    ) -> Result<Option<Fragment>> {
+        let index = self.init.index.as_ref().expect("an unfragmented file");
+        let Some((n, segment)) = index
+            .segments()
+            .enumerate()
+            .find(|(_, segment)| segment.offset >= self.pos)
+        else {
+            return Ok(None);
+        };
+        let mut end = 0;
+        let samples = segment
+            .frames
+            .iter()
+            .map(|&(size, duration)| {
+                let start = end;
+                end += size as usize;
+                Sample {
+                    range: start..end,
+                    duration,
+                    iv: Vec::new(),
+                    subsamples: Vec::new(),
+                }
+            })
+            .collect();
+        let (gap, len) = (segment.offset - self.pos, segment.len);
+        let fragment = Fragment {
+            sequence: n as u32,
+            decode_time: segment.decode_time,
+            sample_description_index: 1,
+            data: Vec::new(),
+            samples,
+        };
+        self.skip_body(&TopHeader {
+            typ: *b"mdat",
+            start: self.pos,
+            body: Some(gap),
+        })?;
+        if !incremental {
+            self.read_box_into(*b"mdat", Some(len), data_buf)?;
+        }
+        Ok(Some(fragment))
     }
 
     /// Fill `buf` as far as possible; returns bytes read (short only at EOF).
@@ -798,6 +900,7 @@ struct Track {
     duration: u64,
     priming: u64,
     entry: SampleEntry,
+    index: Option<FrameIndex>,
 }
 
 struct SampleEntry {
@@ -809,13 +912,19 @@ struct SampleEntry {
 }
 
 fn parse_moov(body: &[u8]) -> Result<Init> {
-    let (mut track, mut mvex, mut sound_check) = (None, None, None);
+    let (mut track, mut mvex, mut sound_check, mut encoder_delay) = (None, None, None, None);
     for_each_child(body, |typ, body| {
         match &typ {
             b"trak" if track.is_none() => track = parse_trak(body)?,
             b"mvex" if mvex.is_none() => mvex = Some(body),
-            b"udta" if sound_check.is_none() => sound_check = parse_sound_check_udta(body),
-            b"meta" if sound_check.is_none() => sound_check = parse_sound_check_meta(body),
+            b"udta" | b"meta" => {
+                let tag = |name| match &typ {
+                    b"udta" => udta_tag(body, name),
+                    _ => meta_tag(body, name),
+                };
+                sound_check = sound_check.or_else(|| parse_itunnorm(tag("iTunNORM")?));
+                encoder_delay = encoder_delay.or_else(|| parse_itunsmpb(tag("iTunSMPB")?));
+            }
             _ => {}
         }
         Ok(())
@@ -852,6 +961,12 @@ fn parse_moov(body: &[u8]) -> Result<Init> {
     } else {
         aac_format(&entry.config, entry.channels)?
     };
+    let priming = match encoder_delay {
+        Some(delay) if track.index.is_some() && track.priming == 0 => {
+            delay * u64::from(track.timescale) / u64::from(sample_rate)
+        }
+        _ => track.priming,
+    };
     Ok(Init {
         track_id: track.track_id,
         timescale: track.timescale,
@@ -865,25 +980,26 @@ fn parse_moov(body: &[u8]) -> Result<Init> {
         default_sample_duration,
         default_sample_size,
         duration: track.duration,
-        priming: track.priming,
+        priming,
         sound_check,
+        index: track.index,
     })
 }
 
-/// Non-invasive extraction of Apple's `iTunNORM` Sound Check atom from `udta`.
-/// Malformed metadata inside `udta`/`meta`/`ilst` is ignored so audio init never fails.
-fn parse_sound_check_udta(udta: &[u8]) -> Option<SoundCheck> {
+/// The value of the iTunes tag `name` in a `udta` box. Malformed metadata inside
+/// `udta`/`meta`/`ilst` is ignored so audio init never fails.
+fn udta_tag<'a>(udta: &'a [u8], name: &str) -> Option<&'a str> {
     let mut found = None;
     let _ = for_each_child(udta, |typ, body| {
         if found.is_none() && &typ == b"meta" {
-            found = parse_sound_check_meta(body);
+            found = meta_tag(body, name);
         }
         Ok(())
     });
     found
 }
 
-fn parse_sound_check_meta(meta: &[u8]) -> Option<SoundCheck> {
+fn meta_tag<'a>(meta: &'a [u8], name: &str) -> Option<&'a str> {
     // Standard ISO-BMFF `meta` is a FullBox (4-byte version/flags header before children);
     // fall back to direct children for QuickTime-style `meta` boxes without the 4-byte header.
     let candidates = [meta.get(4..), Some(meta)];
@@ -891,7 +1007,7 @@ fn parse_sound_check_meta(meta: &[u8]) -> Option<SoundCheck> {
         let mut found = None;
         if for_each_child(children, |typ, body| {
             if found.is_none() && &typ == b"ilst" {
-                found = parse_sound_check_ilst(body);
+                found = ilst_tag(body, name);
             }
             Ok(())
         })
@@ -904,54 +1020,42 @@ fn parse_sound_check_meta(meta: &[u8]) -> Option<SoundCheck> {
     None
 }
 
-fn parse_sound_check_ilst(ilst: &[u8]) -> Option<SoundCheck> {
+fn ilst_tag<'a>(ilst: &'a [u8], name: &str) -> Option<&'a str> {
     let mut found = None;
     let _ = for_each_child(ilst, |typ, body| {
         if found.is_none() && &typ == b"----" {
-            found = parse_freeform_itunnorm(body);
+            found = freeform_tag(body, name);
         }
         Ok(())
     });
     found
 }
 
-fn parse_freeform_itunnorm(body: &[u8]) -> Option<SoundCheck> {
-    let mut mean: Option<&str> = None;
-    let mut name: Option<&str> = None;
-    let mut data: Option<&str> = None;
+fn freeform_tag<'a>(body: &'a [u8], wanted: &str) -> Option<&'a str> {
+    let (mut mean, mut name, mut data) = (None, None, None);
     let _ = for_each_child(body, |typ, child| {
-        match &typ {
-            b"mean" => {
-                if let Some(raw) = child.get(4..)
-                    && let Ok(s) = std::str::from_utf8(raw)
-                {
-                    mean = Some(s.trim_end_matches('\0'));
-                }
-            }
-            b"name" => {
-                if let Some(raw) = child.get(4..)
-                    && let Ok(s) = std::str::from_utf8(raw)
-                {
-                    name = Some(s.trim_end_matches('\0'));
-                }
-            }
-            b"data" => {
-                // `data` atom body: 4-byte type indicator + 4-byte locale + payload.
-                if let Some(raw) = child.get(8..)
-                    && let Ok(s) = std::str::from_utf8(raw)
-                {
-                    data = Some(s.trim_end_matches('\0'));
-                }
-            }
-            _ => {}
+        let (field, header) = match &typ {
+            b"mean" => (&mut mean, 4),
+            b"name" => (&mut name, 4),
+            // `data` atom body: 4-byte type indicator + 4-byte locale + payload.
+            b"data" => (&mut data, 8),
+            _ => return Ok(()),
+        };
+        if let Some(raw) = child.get(header..)
+            && let Ok(s) = std::str::from_utf8(raw)
+        {
+            *field = Some(s.trim_end_matches('\0'));
         }
         Ok(())
     });
-    if mean == Some("com.apple.iTunes") && name == Some("iTunNORM") {
-        parse_itunnorm(data?)
-    } else {
-        None
-    }
+    data.filter(|_| mean == Some("com.apple.iTunes") && name == Some(wanted))
+}
+
+/// The encoder delay in PCM frames, the second field of an `iTunSMPB` tag. Files without an
+/// edit list say it there.
+fn parse_itunsmpb(raw: &str) -> Option<u64> {
+    let delay = raw.split_ascii_whitespace().nth(1)?;
+    u64::from_str_radix(delay, 16).ok().filter(|&n| n < 1 << 16)
 }
 
 /// (rate, channels, bits) from an ALACSpecificConfig: frameLength u32,
@@ -1122,7 +1226,98 @@ fn parse_trak(body: &[u8]) -> Result<Option<Track>> {
         duration,
         priming,
         entry,
+        index: parse_frame_index(stbl)?,
     }))
+}
+
+/// None when the tables are empty, as in the init segment of a fragmented stream.
+fn parse_frame_index(stbl: &[u8]) -> Result<Option<FrameIndex>> {
+    let [stsz, stz2, stts, stsc, stco, co64] = find_children(
+        stbl,
+        [*b"stsz", *b"stz2", *b"stts", *b"stsc", *b"stco", *b"co64"],
+    )?;
+    let Some(table) = stsz.or(stz2) else {
+        return Ok(None);
+    };
+    let mut c = Cur::new(table);
+    c.full_header()?;
+    let (size, count) = (c.u32()?, c.u32()? as usize);
+    if count == 0 {
+        return Ok(None);
+    }
+    if count > MAX_FRAMES {
+        return Err(bad("too many frames in the file"));
+    }
+    // 'stsz' gives one size for all or 32 bits each, 'stz2' the width of its entries.
+    let sizes = (0..count)
+        .map(|_| match (stsz.is_some(), size) {
+            (true, 0) => c.u32(),
+            (true, size) => Ok(size),
+            (false, 8) => c.u8().map(u32::from),
+            (false, 16) => c.u16().map(u32::from),
+            _ => Err(bad(format!("stz2 field size {size}"))),
+        })
+        .collect::<Result<Vec<u32>>>()?;
+
+    let mut c = Cur::new(require_box(stts, b"stts", "stbl")?);
+    c.full_header()?;
+    let mut frames = Vec::with_capacity(count);
+    for _ in 0..c.u32()? {
+        let (run, duration) = (c.u32()? as usize, c.u32()?);
+        let rest = &sizes[frames.len()..];
+        frames.extend(rest.iter().take(run).map(|&size| (size, duration)));
+    }
+    if frames.len() != count {
+        return Err(bad("stts does not cover every frame"));
+    }
+    // An empty segment would be read again and again.
+    if sizes.contains(&0) {
+        return Err(bad("empty frame"));
+    }
+
+    let mut c = Cur::new(require_box(stsc, b"stsc", "stbl")?);
+    c.full_header()?;
+    let mut runs = Vec::new();
+    for _ in 0..c.u32()? {
+        runs.push((c.u32()?, c.u32()? as usize));
+        c.skip(4)?; // sample_description_index
+    }
+    let mut c = Cur::new(require_box(stco.or(co64), b"stco", "stbl")?);
+    c.full_header()?;
+    let (mut start, mut next, mut done, mut run) = (None, 0, 0usize, 0);
+    for chunk in 1..=c.u32()? {
+        let offset = if stco.is_some() {
+            u64::from(c.u32()?)
+        } else {
+            c.u64()?
+        };
+        if start.is_some() && offset != next {
+            return Err(Error::Unavailable("an MP4 file with gaps".into()));
+        }
+        start.get_or_insert(offset);
+        while runs.get(run + 1).is_some_and(|r| r.0 <= chunk) {
+            run += 1;
+        }
+        let chunk = runs
+            .get(run)
+            .and_then(|r| sizes.get(done..done.checked_add(r.1)?))
+            .ok_or_else(|| bad("stsc does not match the frames"))?;
+        done += chunk.len();
+        next = chunk
+            .iter()
+            .try_fold(offset, |at, &size| at.checked_add(u64::from(size)))
+            .ok_or_else(|| bad("frame offset overflow"))?;
+    }
+    match start {
+        Some(start) if done == count => {
+            let index = FrameIndex { start, frames };
+            if index.segments().any(|segment| segment.len > MAX_BOX) {
+                return Err(bad("frames larger than 64 MiB"));
+            }
+            Ok(Some(index))
+        }
+        _ => Err(bad("stco does not cover every frame")),
+    }
 }
 
 /// media_time of the first non-empty edit (empty edits, media_time -1, only
@@ -1180,7 +1375,7 @@ fn unsupported_codec(codec: [u8; 4]) -> Error {
 }
 
 fn parse_audio_entry(typ: [u8; 4], body: &[u8]) -> Result<SampleEntry> {
-    if !matches!(&typ, b"enca" | b"alac" | b"mp4a" | b"ec-3") {
+    if !matches!(&typ, b"enca" | b"drms" | b"alac" | b"mp4a" | b"ec-3") {
         return Err(unsupported_codec(typ));
     }
     let mut c = Cur::new(body);
@@ -1219,6 +1414,18 @@ fn parse_audio_entry(typ: [u8; 4], body: &[u8]) -> Result<SampleEntry> {
             b"tenc",
             "schi",
         )?)?;
+    }
+    if &typ == b"drms" {
+        // An `.m4p` file: whole frames encrypted, and the IV comes with the license.
+        let sinf = require_box(sinf_box, b"sinf", "drms")?;
+        codec = Cur::new(require_child(sinf, b"frma", "sinf")?).array()?;
+        tenc = Some(Tenc {
+            crypt_blocks: 0,
+            skip_blocks: 0,
+            per_sample_iv_size: 0,
+            constant_iv: vec![0; 16],
+            kid: [0; 16],
+        });
     }
     let config = match &codec {
         b"alac" => {

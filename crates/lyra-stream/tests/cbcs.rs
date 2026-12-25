@@ -174,6 +174,7 @@ fn init(tenc: Option<Tenc>) -> Init {
         duration: 0,
         priming: 0,
         sound_check: None,
+        index: None,
     }
 }
 

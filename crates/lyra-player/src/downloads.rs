@@ -124,7 +124,7 @@ fn lease_timestamp_from_outcomes(outcomes: &[(bool, WarmKeyResult)]) -> Option<u
     }
 }
 
-/// Pre-authorizes every `skd://` key of a pinned FairPlay track while online so
+/// Pre-authorizes every FairPlay key of a pinned FairPlay track while online so
 /// Apple's `SVFootHillSessionCtrl::getPersistentKey` caches the lease in `kvs.sqlitedb`.
 /// Returns `Some(oldest_track_key_online_acquired_at_unix)` when every key succeeded and
 /// every track key was acquired online (ignoring the session-pinned prefetch key's age), or
@@ -137,7 +137,7 @@ pub(super) fn warm_download_lease(fairplay: &Arc<FairPlay>, track: &Track) -> Op
     let keys: Vec<&str> = media
         .keys()
         .into_iter()
-        .filter(|k| k.starts_with("skd://"))
+        .filter(|k| hls::is_fairplay_key(k))
         .collect();
     if keys.is_empty() {
         return None;

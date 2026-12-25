@@ -503,6 +503,158 @@ fn edts(version: u8, edits: &[(u64, i64)]) -> Vec<u8> {
     bx(b"edts", &full(b"elst", version, 0, &b))
 }
 
+/// An `.m4p` file like Apple's: 'drms' entry, 'stz2' sizes, the encoder delay in a tag and
+/// the frames in chunks of `per_chunk`, each `gap` bytes after the one before.
+fn song_file(frames: &[Vec<u8>], per_chunk: usize, gap: usize) -> Vec<u8> {
+    let sinf = bx(
+        b"sinf",
+        &cat(&[
+            &bx(b"frma", b"mp4a"),
+            &full(b"schm", 0, 0, &cat(&[b"itun", &be32(0)])),
+        ]),
+    );
+    let mut entry = vec![0u8; 6];
+    entry.extend_from_slice(&1u16.to_be_bytes());
+    entry.extend_from_slice(&[0; 8]);
+    entry.extend_from_slice(&2u16.to_be_bytes());
+    entry.extend_from_slice(&16u16.to_be_bytes());
+    entry.extend_from_slice(&[0; 4]);
+    entry.extend_from_slice(&be32(44100 << 16));
+    entry.extend_from_slice(&esds(0x40, &[0x12, 0x10]));
+    entry.extend_from_slice(&sinf);
+
+    let chunks: Vec<&[Vec<u8>]> = frames.chunks(per_chunk).collect();
+    let (whole, last) = (frames.len() / per_chunk, frames.len() % per_chunk);
+    let mut stsc = cat(&[&be32(1), &be32(per_chunk as u32), &be32(1)]);
+    if last != 0 {
+        stsc.extend(cat(&[
+            &be32(whole as u32 + 1),
+            &be32(last as u32),
+            &be32(1),
+        ]));
+    }
+    let mut stsc_box = be32(stsc.len() as u32 / 12).to_vec();
+    stsc_box.extend(stsc);
+    let mut stz2 = cat(&[&be32(16), &be32(frames.len() as u32)]);
+    for frame in frames {
+        stz2.extend_from_slice(&(frame.len() as u16).to_be_bytes());
+    }
+    let tag = bx(
+        b"----",
+        &cat(&[
+            &full(b"mean", 0, 0, b"com.apple.iTunes"),
+            &full(b"name", 0, 0, b"iTunSMPB"),
+            &full(
+                b"data",
+                0,
+                1,
+                b"\0\0\0\0 00000000 00000840 00000078 0000000000DF1F48",
+            ),
+        ]),
+    );
+    let moov = |first: usize| {
+        let mut stco = be32(chunks.len() as u32).to_vec();
+        let mut at = first;
+        for chunk in &chunks {
+            stco.extend_from_slice(&be32(at as u32));
+            at += chunk.iter().map(Vec::len).sum::<usize>() + gap;
+        }
+        let stbl = bx(
+            b"stbl",
+            &cat(&[
+                &full(b"stsd", 0, 0, &cat(&[&be32(1), &bx(b"drms", &entry)])),
+                &full(
+                    b"stts",
+                    0,
+                    0,
+                    &cat(&[&be32(1), &be32(frames.len() as u32), &be32(1024)]),
+                ),
+                &full(b"stsc", 0, 0, &stsc_box),
+                &full(b"stz2", 0, 0, &stz2),
+                &full(b"stco", 0, 0, &stco),
+            ]),
+        );
+        let mdia = bx(
+            b"mdia",
+            &cat(&[
+                &full(
+                    b"mdhd",
+                    0,
+                    0,
+                    &cat(&[&[0; 8], &be32(44100), &be32(0), &[0; 4]]),
+                ),
+                &full(b"hdlr", 0, 0, &cat(&[&[0; 4], b"soun", &[0; 13]])),
+                &bx(b"minf", &stbl),
+            ]),
+        );
+        let tkhd = full(b"tkhd", 0, 7, &cat(&[&[0; 8], &be32(1), &[0; 68]]));
+        bx(
+            b"moov",
+            &cat(&[
+                &bx(b"trak", &cat(&[&tkhd, &mdia])),
+                &bx(b"udta", &full(b"meta", 0, 0, &bx(b"ilst", &tag))),
+            ]),
+        )
+    };
+    let ftyp = bx(b"ftyp", b"M4A \0\0\0\0");
+    let free = bx(b"free", &[0; 5]);
+    let first = ftyp.len() + moov(0).len() + free.len() + 8;
+    let mut audio = Vec::new();
+    for (i, chunk) in chunks.iter().enumerate() {
+        audio.extend(vec![0; if i == 0 { 0 } else { gap }]);
+        audio.extend(chunk.concat());
+    }
+    cat(&[&ftyp, &moov(first), &free, &bx(b"mdat", &audio)])
+}
+
+#[test]
+fn a_song_file_reads_as_fragments() {
+    let frames: Vec<Vec<u8>> = (0..1000).map(|i| sample(i as u8, 1 + i % 50)).collect();
+    let file = song_file(&frames, 22, 0);
+    let (init, fragments, end) = read_all(file.as_slice()).unwrap();
+    assert_eq!((&init.codec, init.sample_rate), (b"mp4a", 44100));
+    assert_eq!(init.priming, 2112);
+    assert!(init.tenc.is_some());
+    assert_eq!(end, file.len() as u64);
+
+    let counts: Vec<usize> = fragments.iter().map(|f| f.samples.len()).collect();
+    assert_eq!(counts, [430, 430, 140]);
+    assert_eq!(fragments[2].decode_time, 860 * 1024);
+    let read: Vec<Vec<u8>> = fragments
+        .iter()
+        .flat_map(|f| f.samples.iter().map(|s| f.data[s.range.clone()].to_vec()))
+        .collect();
+    assert!(read == frames);
+
+    // A seek reads on from the start of a segment.
+    let at = file.len() - fragments[2].data.len();
+    let mut reader = Reader::resume(&file[at..], init, at as u64);
+    assert_eq!(
+        reader.next_fragment().unwrap().as_ref(),
+        Some(&fragments[2])
+    );
+    assert_eq!(reader.next_fragment().unwrap(), None);
+}
+
+#[test]
+fn a_broken_song_file_is_an_error() {
+    let frames: Vec<Vec<u8>> = (0..50).map(|i| sample(i, 20)).collect();
+    let gaps = song_file(&frames, 22, 3);
+    assert!(matches!(
+        read_all(gaps.as_slice()),
+        Err(Error::Unavailable(_))
+    ));
+    let file = song_file(&frames, 22, 0);
+    expect_mp4_err(&file[..file.len() - 1], "truncated");
+    expect_mp4_err(&song_file(&vec![Vec::new(); 50], 22, 0), "empty frames");
+    // One frame of 1 GiB: 'stsz' gives the size of all frames at once.
+    let mut huge = song_file(&[vec![0; 20]], 1, 0);
+    let table = huge.windows(4).position(|w| w == b"stz2").unwrap();
+    huge[table..table + 4].copy_from_slice(b"stsz");
+    huge[table + 8..table + 12].copy_from_slice(&be32(1 << 30));
+    expect_mp4_err(&huge, "huge frame");
+}
+
 fn apple_aac_init() -> Vec<u8> {
     let e = aac_entry(&esds(0x40, &APPLE_ASC), Some(&APPLE));
     init_with_edits(&[e.clone(), e], 1, 0, Some(&edts(0, &[(0, 2112)])))

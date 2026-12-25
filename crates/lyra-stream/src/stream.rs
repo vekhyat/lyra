@@ -193,7 +193,9 @@ impl Track {
     }
 
     /// Like [`Self::resolve`], asking `device_hls` for a device-authenticated master
-    /// playlist when catalog `enhancedHls` lacks a hi-res (or any) match.
+    /// playlist when catalog `enhancedHls` lacks a hi-res (or any) match. For a song without
+    /// one it may name an `.m4p` file instead, with the file's key ([`hls::FILE_KEY`]) as the
+    /// URL's fragment.
     pub fn resolve_with_device_hls(
         agent: &ureq::Agent,
         developer_token: &str,
@@ -319,7 +321,12 @@ impl Track {
             }
             _ => false,
         };
-        if needs_device && let Some(dev_url) = device_hls(&song.id) {
+        let device = needs_device.then(|| device_hls(&song.id)).flatten();
+        if let Some((url, key)) = device.as_deref().and_then(hls::split_file_url) {
+            if master.is_none() && eligible.contains(&Want::Aac) {
+                return Self::resolve_file(agent, song, url, key);
+            }
+        } else if let Some(dev_url) = device {
             match hls::fetch_master(agent, &dev_url) {
                 Ok(dev_master) => {
                     aac = aac.or_else(|| dev_master.select_aac());
@@ -378,6 +385,55 @@ impl Track {
             master,
             effective_want,
         ))
+    }
+
+    /// A song that Apple only has as an `.m4p` file: the file's own index takes the place of
+    /// the media playlist.
+    fn resolve_file(
+        agent: &ureq::Agent,
+        song: Song,
+        url: &str,
+        key: &str,
+    ) -> Result<(Track, hls::Master, Want)> {
+        let (init, init_len) = read_index(agent, Source::new(url.to_owned(), 1, true)?)?;
+        let mut media = CbcsMedia {
+            file_url: url.to_owned(),
+            key_uris: Vec::new(),
+            durations: Vec::new(),
+            ranges: Vec::new(),
+            init_range: Some((0, init_len)),
+        };
+        for segment in init.index.iter().flat_map(fmp4::FrameIndex::segments) {
+            media
+                .durations
+                .push(segment.duration as f64 / f64::from(init.timescale));
+            media.ranges.push((segment.offset, segment.len));
+        }
+        if init.tenc.is_none() || media.ranges.is_empty() {
+            return Err(Error::Unavailable("not an encrypted song file".into()));
+        }
+        media.key_uris.resize(media.ranges.len(), String::new());
+        media.key_uris[0] = key.to_owned();
+        log::info!("{} has no playlist; playing its file", song.id);
+        let master = hls::Master {
+            variants: vec![hls::Variant {
+                url: url.to_owned(),
+                codecs: "mp4a.40.2".into(),
+                audio_group: "audio-stereo-256".into(),
+                bandwidth: 256_000,
+            }],
+        };
+        let variant = Selected::Aac(AacVariant {
+            url: url.to_owned(),
+            bitrate_kbps: 256,
+        });
+        let track = Track {
+            song,
+            variant,
+            media: Some(media),
+            aac: None,
+        };
+        Ok((track, master, Want::Aac))
     }
 
     /// The same song as stereo AAC, from the master this lossless track came from:
@@ -1336,6 +1392,14 @@ fn is_better_variant(candidate: &Selected, current: Option<&Selected>) -> bool {
     }
 }
 
+/// The header of an unfragmented file, and where it ends.
+fn read_index(agent: &ureq::Agent, source: Source) -> Result<(Init, u64)> {
+    let file = Download::start_source(agent.clone(), source, 0, CHUNK)?;
+    let reader = fmp4::Reader::new_reader(file)?;
+    let len = reader.position();
+    Ok((reader.into_init(), len))
+}
+
 fn fetch_init(agent: &ureq::Agent, source: &Source, at: u64, len: u64) -> Result<Init> {
     let end = at
         .checked_add(len)
@@ -1368,6 +1432,42 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/media", listener.local_addr().unwrap());
         (url, thread::spawn(move || serve(listener)))
+    }
+
+    #[test]
+    fn a_partly_cached_header_is_completed_from_the_network() {
+        let file = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../lyra-audio/tests/fixtures/aac-44100.m4a"
+        ))
+        .unwrap();
+        let body = file.clone();
+        let (url, server) = local_server(move |listener| {
+            let mut socket = listener.accept().unwrap().0;
+            let request = read_request(&mut socket).to_ascii_lowercase();
+            assert!(request.contains("range: bytes=400-"), "{request}");
+            let (len, rest) = (body.len(), &body[400..]);
+            let head = format!(
+                "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 400-{}/{len}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                len - 1,
+                rest.len()
+            );
+            socket.write_all(head.as_bytes()).unwrap();
+            let _ = socket.write_all(rest);
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let asset = crate::cache::Asset::in_dir(dir.path().to_owned(), &url, 1);
+        let mut writer = asset.writer(0, file.len() as u64);
+        writer.save(&file[..400]);
+        writer.flush();
+        assert!(asset.has_span(0));
+
+        let source = Source::new(url, 1, false).unwrap().with_asset(asset);
+        let agent = ureq::Agent::new_with_defaults();
+        let (init, len) = read_index(&agent, source).unwrap();
+        assert_eq!(len, 28 + 811);
+        assert!(init.index.is_some());
+        server.join().unwrap();
     }
 
     fn read_request(socket: &mut std::net::TcpStream) -> String {

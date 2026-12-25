@@ -6,6 +6,8 @@
 //!   → fMP4 fragments → CBCS sample decryption (FairPlay) → ALAC packets
 //! ```
 //!
+//! A song without a playlist is one `.m4p` file: its own index stands in for both playlists.
+//!
 //! Decryption is behind [`SampleDecryptor`], so this crate stays safe Rust and
 //! tests can use a software AES-CBC key. `lyra-fairplay` provides the real one.
 #![forbid(unsafe_code)]

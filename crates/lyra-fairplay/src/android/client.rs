@@ -7,7 +7,8 @@ use super::abi::{
 use super::apple::Apple;
 use super::{guarded, recovery};
 use crate::{PREFETCH_KEY, lock};
-use std::ffi::{CStr, CString, c_char, c_int, c_long, c_ulong, c_void};
+use lyra_stream::hls::FILE_KEY;
+use std::ffi::{CStr, CString, c_char, c_int, c_long, c_uint, c_ulong, c_void};
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -734,6 +735,24 @@ impl Client {
         Some(ctx)
     }
 
+    /// A decryptor for an `.m4p` file from the license in its key URI, tagged with
+    /// [`FILE_HANDLE`]. Call under `calls`.
+    fn file_context(&self, license: &str) -> Option<usize> {
+        let (sinf, sinf2) = license.split_once(':')?;
+        let (sinf, sinf2) = (from_hex(sinf)?, from_hex(sinf2)?);
+        call("file license", || {
+            let mut decryptor = SharedPtr::NULL;
+            // SAFETY: Apple copies both blobs. The decryptor is kept, like key contexts are.
+            unsafe {
+                self.apple
+                    .call_file_decryptor_create(&mut decryptor, &sinf, &sinf2);
+            }
+            (!decryptor.is_null()).then_some(decryptor.obj as usize | FILE_HANDLE)
+        })
+        .ok()
+        .flatten()
+    }
+
     /// Opens a key context; the handle and the epoch it belongs to.
     pub fn open_key(&self, adam: &CStr, uri: &CStr) -> Option<(usize, u32)> {
         let offline = self.offline_mode.load(Ordering::Acquire);
@@ -742,7 +761,11 @@ impl Client {
         }
         let _calls = lock(&self.calls);
         let epoch = self.epoch.load(Ordering::SeqCst);
-        let ctx = self.key_context(adam, uri);
+        let license = uri.to_str().ok().and_then(|uri| uri.strip_prefix(FILE_KEY));
+        let ctx = match license {
+            Some(license) => self.file_context(license),
+            None => self.key_context(adam, uri),
+        };
         if ctx.is_none() {
             if !offline {
                 super::dns::invalidate_reachability();
@@ -750,7 +773,7 @@ impl Client {
             log::warn!(
                 "FairPlay gave no key context for adam {} ({})",
                 adam.to_string_lossy(),
-                uri.to_string_lossy()
+                license.map_or(uri.to_string_lossy(), |_| "its file's license".into())
             );
         }
         ctx.map(|c| (c, epoch))
@@ -766,6 +789,20 @@ impl Client {
         let _calls = lock(&self.calls);
         if epoch != self.epoch.load(Ordering::SeqCst) {
             return Err(true);
+        }
+        if handle & FILE_HANDLE != 0 {
+            let (len, mut done) = (whole as c_uint, 0);
+            // SAFETY: the handle is a decryptor of ours; `data` holds at least `whole` bytes.
+            call("file decrypt", || unsafe {
+                (self.apple.file_decrypt_sample)(
+                    (handle & !FILE_HANDLE) as P,
+                    data.as_mut_ptr(),
+                    &len,
+                    &mut done,
+                );
+            })
+            .map_err(|_| false)?;
+            return if done == len { Ok(()) } else { Err(false) };
         }
         // SAFETY: the handle points at the context's key-context slot, valid in this epoch.
         let ctx = unsafe { *(handle as *const P) };
@@ -785,18 +822,44 @@ impl Client {
         check_decrypt_rc(rc, whole)
     }
 
-    /// The device-authenticated HLS master playlist URL for `adam`.
+    /// The device-authenticated HLS master playlist URL for `adam`. For a song without one, the
+    /// address of its `.m4p` file with the file's key as the fragment.
     pub fn playlist(&self, adam: c_ulong) -> Option<String> {
         if adam == 0 || !self.ready("playlist") {
             return None;
         }
         let _calls = lock(&self.calls);
-        let url = if self.download_method.load(Ordering::Relaxed) {
+        if self.download_method.load(Ordering::Relaxed) {
             self.purchase_playlist(adam)
         } else {
             self.lease_playlist(adam)
+        }
+    }
+
+    /// `url` if it is a playlist, else with the license of the file it names as its key.
+    ///
+    /// # Safety
+    /// `sinfs` came from the asset at `url`.
+    unsafe fn with_license(
+        &self,
+        url: String,
+        sinfs: impl FnOnce() -> StdVector,
+    ) -> Option<String> {
+        if is_playlist(&url) {
+            return Some(url);
+        }
+        let a = self.apple;
+        let sinfs = sinfs();
+        // SAFETY: a vector of shared pointers to FairPlaySinf, per the caller; each accessor
+        // returns a reference to a member.
+        let [sinf, sinf2] = unsafe {
+            let sinf = sinfs
+                .items::<SharedPtr>()
+                .first()
+                .filter(|s| !s.is_null())?;
+            [a.sinf_data, a.sinf2_data].map(|get| data_bytes(a, (*get(sinf.obj)).obj))
         };
-        url.filter(|u| is_playlist(u))
+        (!sinf.is_empty()).then(|| format!("{url}#{FILE_KEY}{}:{}", to_hex(&sinf), to_hex(&sinf2)))
     }
 
     fn lease_playlist(&self, adam: c_ulong) -> Option<String> {
@@ -815,7 +878,7 @@ impl Client {
                 let asset = deref_obj((a.asset_response_asset)(response.obj))?;
                 let mut url = StdString::new();
                 a.call_playback_asset_url(&mut url, asset);
-                Some(url.to_string_lossy())
+                self.with_license(url.to_string_lossy(), || (a.playback_asset_sinfs)(asset))
             }
         })
         .ok()
@@ -854,13 +917,24 @@ impl Client {
                     return None;
                 }
                 let assets = (a.purchase_item_assets)(item.obj);
-                let asset = assets.items::<SharedPtr>().last()?;
-                if asset.obj.is_null() {
-                    return None;
-                }
-                let mut url = StdString::new();
-                a.call_purchase_asset_url(&mut url, asset.obj);
-                Some(url.to_string_lossy())
+                let mut assets: Vec<(P, String)> = assets
+                    .items::<SharedPtr>()
+                    .iter()
+                    .filter(|asset| !asset.is_null())
+                    .map(|asset| {
+                        let mut url = StdString::new();
+                        a.call_purchase_asset_url(&mut url, asset.obj);
+                        (asset.obj, url.to_string_lossy())
+                    })
+                    .collect();
+                // The playlist comes last. A song without one has a file per quality, of which
+                // "plus" is the best.
+                let best = assets.iter().position(|(_, url)| url.contains(".plus."));
+                let (asset, url) = match best {
+                    Some(best) if !is_playlist(&assets.last()?.1) => assets.swap_remove(best),
+                    _ => assets.pop()?,
+                };
+                self.with_license(url, || (a.purchase_asset_sinfs)(asset))
             }
         })
         .ok()
@@ -915,8 +989,25 @@ impl Client {
     }
 }
 
+/// Marks a handle as an `.m4p` file's decryptor, not a key context. Both are aligned pointers.
+const FILE_HANDLE: usize = 1;
+
+fn to_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn from_hex(hex: &str) -> Option<Vec<u8>> {
+    let (pairs, rest) = hex.as_bytes().as_chunks::<2>();
+    let digit = |b: u8| char::from(b).to_digit(16);
+    rest.is_empty().then_some(())?;
+    pairs
+        .iter()
+        .map(|&[high, low]| Some((digit(high)? << 4 | digit(low)?) as u8))
+        .collect()
+}
+
 /// Whether Apple answered with a playlist. For a song without one it gives the address of an
-/// `.m4p` file instead, which Lyra cannot play.
+/// `.m4p` file instead.
 fn is_playlist(url: &str) -> bool {
     let path = url.split(['?', '#']).next().unwrap_or_default();
     path.ends_with(".m3u8")
@@ -1282,6 +1373,15 @@ unsafe extern "C" fn on_playback_failed(_: *mut Callable, _error: *const SharedP
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn licenses_survive_the_key_uri() {
+        assert_eq!(to_hex(&[0, 0x1f, 0xff]), "001fff");
+        assert_eq!(from_hex("001fff"), Some(vec![0, 0x1f, 0xff]));
+        assert_eq!(from_hex(""), Some(Vec::new()));
+        assert_eq!(from_hex("1"), None);
+        assert_eq!(from_hex("zz"), None);
+    }
 
     #[test]
     fn device_fields_fall_back_to_the_default() {

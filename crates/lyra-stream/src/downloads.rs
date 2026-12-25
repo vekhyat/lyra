@@ -25,7 +25,7 @@ use crate::{
     cache::{asset_url, atomic_write, digest, hex_digest},
     catalog::Song,
     fmp4,
-    hls::{CbcsMedia, Master},
+    hls::{self, CbcsMedia, Master},
     media::Source,
     stream::{Selected, Track},
 };
@@ -893,7 +893,7 @@ fn save_stream_pack(
             "Only catalog streams support downloads.".into(),
         ));
     };
-    if !media.key_uris.iter().any(|key| key.starts_with("skd://")) {
+    if !media.key_uris.iter().any(|key| hls::is_fairplay_key(key)) {
         return Err(Error::Unavailable(
             "This rendition has no FairPlay key.".into(),
         ));
@@ -1054,7 +1054,7 @@ fn load_pack(path: &Path) -> Result<Track> {
     let file = File::open(&media_path)?;
     if receipt.variant.codec().is_none()
         || media.key_uris.len() != media.ranges.len()
-        || !media.key_uris.iter().any(|key| key.starts_with("skd://"))
+        || !media.key_uris.iter().any(|key| hls::is_fairplay_key(key))
         || media.durations.len() != media.ranges.len()
         || receipt.bytes < crate::media::expected_minimum(&media)?
     {

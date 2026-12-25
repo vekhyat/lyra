@@ -10,7 +10,7 @@ use lyra_core::net::ask;
 use crate::{
     Error, Result,
     cache::{Asset, Writer},
-    hls::CbcsMedia,
+    hls::{self, CbcsMedia},
 };
 
 #[derive(Clone)]
@@ -41,7 +41,7 @@ impl Source {
         Self::new(
             media.file_url.clone(),
             expected_minimum(media)?,
-            media.key_uris.iter().any(|key| key.starts_with("skd://")),
+            media.key_uris.iter().any(|key| hls::is_fairplay_key(key)),
         )
     }
 

@@ -8,6 +8,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Fixed
+- Songs that Apple does not offer as a stream now play, in AAC at 256 kbps. Apple only has them as a file, which Lyra can now open. You can also download them (#54, #47).
 - A late answer from Apple about the account you just left no longer signs you out of the new one.
 - Settings no longer says that Last.fm API keys are free. Last.fm now only lets Pro subscribers create new ones, but keys that already exist keep working (#48).
 

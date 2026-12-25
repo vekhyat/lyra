@@ -749,8 +749,9 @@ impl FairPlay {
 
     /// Ask Apple's FairPlay lease manager for the device-authenticated HLS master
     /// playlist URL for `adam_id` (carries 96/192 kHz ALAC variants that the public
-    /// catalog's `enhancedHls` omits on many Hi-Res tracks). Safe from any thread. None while
-    /// a sign-in runs ([`FfiLock`]).
+    /// catalog's `enhancedHls` omits on many Hi-Res tracks). For a song without a playlist, the
+    /// address of its `.m4p` file with the file's key as the fragment: never log it. Safe from
+    /// any thread. None while a sign-in runs ([`FfiLock`]).
     pub fn hls_url(self: &Arc<Self>, adam_id: &str) -> Option<String> {
         let id: c_ulong = adam_id.parse().ok()?;
         let get_m3u8 = self.api.hybris_get_m3u8?;

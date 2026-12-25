@@ -131,6 +131,12 @@ apple! {
     purchase_response_items = "_ZNK17storeservicescore16PurchaseResponse5itemsEv": fn(P) -> StdVector;
     purchase_item_assets = "_ZNK17storeservicescore12PurchaseItem6assetsEv": fn(P) -> StdVector;
     purchase_asset_url = "_ZNK17storeservicescore13PurchaseAsset3URLEv": fn(*mut StdString<'static>, P);
+    purchase_asset_sinfs = "_ZNK17storeservicescore13PurchaseAsset5sinfsEv": fn(P) -> StdVector;
+    playback_asset_sinfs = "_ZNK17storeservicescore13PlaybackAsset5sinfsEv": fn(P) -> StdVector;
+    sinf_data = "_ZNK17storeservicescore12FairPlaySinf8sinfDataEv": fn(P) -> Sp;
+    sinf2_data = "_ZNK17storeservicescore12FairPlaySinf9sinf2DataEv": fn(P) -> Sp;
+    file_decryptor_create = "_ZN18SVDecryptorFactory6createERKN11SVDecryptor15SVDecryptorTypeEPKhRKjS5_S7_RKNS0_20SVDecryptorTrackTypeERKbSC_": fn(*mut SharedPtr, *const c_int, *const u8, *const c_uint, *const u8, *const c_uint, *const c_int, *const u8, *const u8);
+    file_decrypt_sample = "_ZN17SVSampleDecryptor13decryptSampleEPKhRKjPj": fn(P, *mut u8, *const c_uint, *mut c_uint);
     foothill_instance = "_ZN21SVFootHillSessionCtrl8instanceEv": fn() -> P;
     foothill_reset = "_ZN21SVFootHillSessionCtrl16resetAllContextsEv": fn(P);
     foothill_persistent_key = "_ZN21SVFootHillSessionCtrl16getPersistentKeyERKNSt6__ndk112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEES8_S8_S8_S8_S8_S8_S8_": fn(*mut SharedPtr, P, Str, Str, Str, Str, Str, Str, Str, Str);
@@ -429,6 +435,53 @@ impl Apple {
         #[cfg(not(target_arch = "aarch64"))]
         unsafe {
             (self.purchase_asset_url)(out, this);
+        }
+    }
+
+    /// The decryptor of an `.m4p` file from its two license blobs.
+    pub unsafe fn call_file_decryptor_create(
+        &self,
+        out: *mut SharedPtr,
+        sinf: &[u8],
+        sinf2: &[u8],
+    ) {
+        // The type Apple's app uses for songs of a subscription, and its number for audio.
+        let (subscription, audio, no): (c_int, c_int, u8) = (3, 0, 0);
+        let (len, len2) = (sinf.len() as c_uint, sinf2.len() as c_uint);
+        // SAFETY: caller upholds symbol preconditions; trampoline puts `out` in x8 and 9 args.
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            let args = [
+                &raw const subscription as usize,
+                sinf.as_ptr() as usize,
+                &raw const len as usize,
+                sinf2.as_ptr() as usize,
+                &raw const len2 as usize,
+                &raw const audio as usize,
+                &raw const no as usize,
+                &raw const no as usize,
+                0,
+            ];
+            lyra_sret_call9(
+                self.file_decryptor_create as *const c_void,
+                out.cast(),
+                args.as_ptr(),
+            );
+        }
+        // SAFETY: caller upholds symbol preconditions.
+        #[cfg(not(target_arch = "aarch64"))]
+        unsafe {
+            (self.file_decryptor_create)(
+                out,
+                &subscription,
+                sinf.as_ptr(),
+                &len,
+                sinf2.as_ptr(),
+                &len2,
+                &audio,
+                &no,
+                &no,
+            );
         }
     }
 
