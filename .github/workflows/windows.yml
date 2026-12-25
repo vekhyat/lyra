@@ -98,10 +98,19 @@ jobs:
     name: Zip and installer
     runs-on: windows-latest
     timeout-minutes: 90
+    env:
+      # These packages are for testing. Optimizing the whole program at link time took most of
+      # the build and changes nothing the checks look at.
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: windows-release
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Inno Setup
         run: |
           [ -x "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" ] || choco install innosetup --no-progress -y
