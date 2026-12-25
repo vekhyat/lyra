@@ -573,14 +573,22 @@ impl AppleMusic {
             .to_string())
     }
 
-    fn drop_user_session(&self) {
+    /// Ends the session Apple refused. False when another one has replaced it since the
+    /// request was sent with `used`.
+    fn drop_user_session(&self, used: &AuthHeaders) -> bool {
         let mut state = lock(&self.inner.creds);
         if state.creds.developer_token.is_empty() && state.creds.media_user_token.is_empty() {
-            return;
+            return true;
+        }
+        if state.authorization != used.authorization
+            || state.media_user_token != used.media_user_token
+        {
+            return false;
         }
         state.clear_session();
         drop(state);
         lock(&self.inner.cache).clear();
+        true
     }
 
     // ── Cache accessors ──────────────────────────────────────────────────────
@@ -710,10 +718,18 @@ impl AppleMusic {
 
     // ── HTTP transport & typed/streaming pagination ──────────────────────────
 
-    fn check_status(&self, status: u16, retry_after: Option<Duration>) -> lyra_core::Result<()> {
+    fn check_status(
+        &self,
+        auth: &AuthHeaders,
+        status: u16,
+        retry_after: Option<Duration>,
+    ) -> lyra_core::Result<()> {
         if status == 401 {
-            self.drop_user_session();
-            return Err(lyra_core::Error::SessionExpired);
+            return Err(if self.drop_user_session(auth) {
+                lyra_core::Error::SessionExpired
+            } else {
+                lyra_core::Error::Other("Your account changed. Try again.".into())
+            });
         }
         if let Some(err) = map_http_status(status, retry_after) {
             return Err(err);
@@ -747,7 +763,7 @@ impl AppleMusic {
             JSON_BODY_LIMIT,
             |candidate| self.url_allowed(candidate),
         )?;
-        self.check_status(fetched.status, fetched.retry_after)?;
+        self.check_status(&auth, fetched.status, fetched.retry_after)?;
         Ok(fetched.body)
     }
 
@@ -850,7 +866,7 @@ impl AppleMusic {
             .limit(JSON_BODY_LIMIT)
             .read_to_vec()
             .map_err(map_ureq)?;
-        self.check_status(status, retry_after)?;
+        self.check_status(&auth, status, retry_after)?;
         Ok(bytes)
     }
 
@@ -3010,8 +3026,6 @@ mod tests {
         assert!(!err.to_string().contains("mut-secret"));
         let creds = client.credentials();
         assert!(creds.developer_token.is_empty() && creds.media_user_token.is_empty());
-        client.drop_user_session();
-        assert!(client.credentials().media_user_token.is_empty());
     }
 
     #[test]
@@ -3747,6 +3761,34 @@ mod network_and_cache_tests {
             ));
             assert!(client.credentials().media_user_token.is_empty());
         }
+    }
+
+    #[test]
+    fn a_late_401_leaves_the_next_account_signed_in() {
+        let client: Arc<Mutex<Option<AppleMusic>>> = Arc::default();
+        let shared = Arc::clone(&client);
+        // The account changes while Apple answers the first request.
+        let server = FakeAmp::start(move |_, _, seq| {
+            if seq == 0 {
+                let client = shared.lock().unwrap().clone().unwrap();
+                let creds = Credentials {
+                    media_user_token: "next-account".into(),
+                    ..client.credentials()
+                };
+                client.set_credentials(creds);
+            }
+            Some((401, "{}".into()))
+        });
+        let old = test_client(&server.base, "us");
+        *client.lock().unwrap() = Some(old.clone());
+        let late = old.add_favorite_song("123");
+        assert!(matches!(late, Err(lyra_core::Error::Other(_))), "{late:?}");
+        assert_eq!(old.credentials().media_user_token, "next-account");
+
+        // A refusal of the account that is signed in still ends it.
+        let refused = old.add_favorite_song("123");
+        assert!(matches!(refused, Err(lyra_core::Error::SessionExpired)));
+        assert!(old.credentials().media_user_token.is_empty());
     }
 
     #[test]
