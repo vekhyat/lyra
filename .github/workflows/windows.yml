@@ -2,10 +2,18 @@ name: Windows
 
 on:
   pull_request:
+  # Pull requests read the Cargo cache that main saves; refresh it when dependencies change.
+  push:
+    branches: [main]
+    paths:
+      - Cargo.lock
+      - rust-toolchain.toml
+      - .github/workflows/windows.yml
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: write # the Cargo cache
 
 concurrency:
   group: windows-${{ github.ref }}
@@ -40,6 +48,7 @@ jobs:
           RUST_LOG: debug
         run: cargo test -p lyra-fairplay --lib load_resolve -- --ignored --nocapture
 
+  # The audio job reads this job's cache.
   tests:
     name: Workspace tests
     runs-on: windows-latest
@@ -48,6 +57,10 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: windows-dev
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --workspace --no-fail-fast
       - name: Draw the app on mock data
         if: ${{ !cancelled() }}
@@ -70,9 +83,14 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: windows-dev
+          save-if: false
       # Runners have no sound card. This installs a virtual one.
       - uses: LABSN/sound-ci-helpers@19599c3a177e6420c061a473b5aa63d1bc73c925 # v1
-      - run: cargo test -p lyra-audio --test windows_output -- --ignored --nocapture
+      # --workspace, not -p: dependencies then have the features the cached ones were built with.
+      - run: cargo test --workspace --test windows_output -- --ignored --nocapture
         env:
           RUST_LOG: warn
 
