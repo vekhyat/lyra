@@ -2,6 +2,15 @@ name: Windows
 
 on:
   pull_request:
+    # Nothing in these paths is compiled or tested.
+    paths-ignore:
+      - "**.md"
+      - "site/**"
+      - "assets/**"
+      - "packaging/aur/**"
+      - ".github/ISSUE_TEMPLATE/**"
+      - ".github/FUNDING.yml"
+      - ".github/workflows/pages.yml"
   # Pull requests read the Cargo cache that main saves; refresh it when dependencies change.
   push:
     branches: [main]
