@@ -233,7 +233,8 @@ impl Stream {
             samples,
             buffer,
             most: prefill_frames(rate) as u32,
-            drain: crate::frames_time(buffer.into(), rate)
+            // An exclusive stream has two buffers: one plays while the other is filled.
+            drain: crate::frames_time(u64::from(buffer) * (1 + u64::from(output.exclusive)), rate)
                 + Duration::from_nanos(delay.max(0) as u64 * 100),
             exclusive: output.exclusive,
             wants_audio,
