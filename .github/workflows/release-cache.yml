@@ -1,0 +1,60 @@
+name: Release cache
+
+# Keeps the compiled dependencies of a release build in main's cache, where release.yml picks
+# them up: a tag can read main's caches but not those of other tags. When the cache is there
+# already, this stops after a few seconds.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - "scripts/build-lyra.sh"
+      - ".github/workflows/release-cache.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-cache-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Release dependencies
+    # As in release.yml: the same system libraries, and the same cache key.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: write # the Cargo cache
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Toolchain version
+        id: toolchain
+        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        id: cache
+        with:
+          shared-key: release
+          lookup-only: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: System libraries
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config \
+            libpipewire-0.3-dev libclang-dev libwayland-dev libx11-dev libxkbcommon-dev \
+            libvulkan-dev libfontconfig1-dev
+      - name: Build Lyra
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: bash scripts/build-lyra.sh

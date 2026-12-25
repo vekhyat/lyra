@@ -48,6 +48,27 @@ jobs:
           persist-credentials: false
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
 
+      # In the background, while the toolchain and the compiled dependencies download.
+      - name: Start installing build and packaging dependencies
+        run: |
+          (
+            status=0
+            { sudo apt-get update && sudo apt-get install -y --no-install-recommends \
+              build-essential \
+              binutils \
+              curl \
+              pkg-config \
+              libpipewire-0.3-dev libclang-dev \
+              libwayland-dev \
+              libx11-dev \
+              libxkbcommon-dev \
+              libvulkan-dev \
+              libfontconfig1-dev \
+              librsvg2-bin \
+              desktop-file-utils; } || status=$?
+            echo "$status" > "$RUNNER_TEMP/apt.status"
+          ) > "$RUNNER_TEMP/apt.log" 2>&1 &
+
       - name: Verify Android linker binaries
         run: |
           set -euo pipefail
@@ -73,22 +94,18 @@ jobs:
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
           components: rustfmt, clippy
-      - name: Install build and packaging dependencies
+      # Only the dependencies: Lyra's own crates are always built from the tag. Saved on main
+      # by release-cache.yml. Without a cache this builds everything, as it would from scratch.
+      - name: Compiled dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: release
+          save-if: false
+      - name: Wait for the build and packaging dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential \
-            binutils \
-            curl \
-            pkg-config \
-            libpipewire-0.3-dev libclang-dev \
-            libwayland-dev \
-            libx11-dev \
-            libxkbcommon-dev \
-            libvulkan-dev \
-            libfontconfig1-dev \
-            librsvg2-bin \
-            desktop-file-utils
+          until [ -s "$RUNNER_TEMP/apt.status" ]; do sleep 0.2; done
+          cat "$RUNNER_TEMP/apt.log"
+          exit "$(cat "$RUNNER_TEMP/apt.status")"
 
       - name: Require the tag to match Cargo.toml
         env:
