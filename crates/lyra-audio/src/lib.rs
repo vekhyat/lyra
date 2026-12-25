@@ -1,9 +1,13 @@
 //! Native stereo playback. Decoding and PipeWire each have their own worker.
 //! No Apple account, playback service, or desktop event loop is required.
-#![forbid(unsafe_code)]
+#![cfg_attr(unix, forbid(unsafe_code))]
+// Windows' audio interface is COM, which has no safe form. Only the two modules that use it may.
+#![cfg_attr(windows, deny(unsafe_code))]
 
 pub mod automix;
 mod decode;
+mod device;
+#[cfg_attr(windows, path = "devices_windows.rs", allow(unsafe_code))]
 mod devices;
 mod eac3;
 mod eq;
@@ -12,13 +16,15 @@ pub mod loudness;
 pub mod mixer;
 mod output;
 mod overlap;
+#[cfg(unix)]
 mod rates;
 pub mod sing_along;
 mod volume;
 
 pub use automix::{AutoMixPlan, IntroAnalysis, OutroAnalysis, TempoEstimate};
 pub use decode::{Block, Decoder, Format, Handoff, PacketSource};
-pub use devices::{DeviceKind, OutputDevice, output_devices, output_devices_cached};
+pub use device::{DeviceKind, OutputDevice};
+pub use devices::{output_devices, output_devices_cached};
 pub use eac3::ChannelLayout;
 pub use eq::{EQ_BANDS_HZ, EqFilter, Equalizer};
 pub use loudness::{GainNormalizer, LoudnessMeter, compute_gain_db};
@@ -116,6 +122,7 @@ pub enum Error {
     Eac3(String),
     #[error("unsupported source: {0}")]
     Source(&'static str),
+    #[cfg(unix)]
     #[error("PipeWire: {0}")]
     PipeWire(#[from] pipewire::Error),
     #[error("output: {0}")]
@@ -385,8 +392,8 @@ struct Controls {
     next_track: Mutex<Option<Queued>>,
     /// The rate `submitted` counts at.
     rate: AtomicU32,
-    /// PipeWire main-loop wakeup channel for instant control response (stop/pause/volume/EQ).
-    wake_tx: Mutex<Option<pipewire::channel::Sender<()>>>,
+    /// Wakes the output loop for instant control response (stop/pause/volume/EQ).
+    waker: Mutex<Option<output::Waker>>,
     /// Active decode thread, unparked on resume/stop/queue changes instead of waiting out a park timeout.
     decode_thread: Mutex<Option<thread::Thread>>,
 }
@@ -439,14 +446,14 @@ impl Controls {
             has_next: AtomicBool::new(false),
             next_track: Mutex::new(None),
             rate: AtomicU32::new(format.rate),
-            wake_tx: Mutex::new(None),
+            waker: Mutex::new(None),
             decode_thread: Mutex::new(None),
         }
     }
 
     pub(crate) fn wake(&self) {
-        if let Some(tx) = lock(&self.wake_tx).as_ref() {
-            let _ = tx.send(());
+        if let Some(waker) = lock(&self.waker).as_ref() {
+            waker.wake();
         }
         if let Some(t) = lock(&self.decode_thread).as_ref() {
             t.unpark();
@@ -619,6 +626,7 @@ impl Controls {
         }
     }
 
+    #[cfg(unix)]
     /// Whether a song change is queued up ahead of what is playing.
     pub(crate) fn has_pending_boundary(&self) -> bool {
         self.next_boundary_frame.load(Ordering::Acquire) != u64::MAX

@@ -1,9 +1,4 @@
-//! Volume slider mapping and the PipeWire Props param that applies it.
-
-use crate::{Error, Result};
-use pipewire::spa;
-use spa::pod::{Object, Property, PropertyFlags, Value, ValueArray, serialize::PodSerializer};
-use std::io::Cursor;
+//! Volume slider mapping.
 
 /// Clamps a slider position to 0.0..=1.0. Non-finite input is None.
 pub(crate) fn slider(volume: f32) -> Option<f32> {
@@ -17,20 +12,4 @@ pub(crate) fn slider(volume: f32) -> Option<f32> {
 pub fn volume_gain(volume: f32) -> f32 {
     let v = slider(volume).unwrap_or(1.0);
     v * v * v
-}
-
-/// A Props param setting every channel volume to `gain`.
-pub(crate) fn props_pod(gain: f32, channels: usize) -> Result<Vec<u8>> {
-    let value = Value::Object(Object {
-        type_: spa::sys::SPA_TYPE_OBJECT_Props,
-        id: spa::sys::SPA_PARAM_Props,
-        properties: vec![Property {
-            key: spa::sys::SPA_PROP_channelVolumes,
-            flags: PropertyFlags::empty(),
-            value: Value::ValueArray(ValueArray::Float(vec![gain; channels.max(1)])),
-        }],
-    });
-    let (cursor, _) = PodSerializer::serialize(Cursor::new(Vec::new()), &value)
-        .map_err(|_| Error::Output("cannot serialize volume".into()))?;
-    Ok(cursor.into_inner())
 }
