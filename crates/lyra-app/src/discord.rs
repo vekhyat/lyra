@@ -232,18 +232,41 @@ fn connect() -> io::Result<Stream> {
     Err(io::ErrorKind::NotConnected.into())
 }
 
-/// Discord's pipe belongs to the user it runs as.
 #[cfg(windows)]
 fn connect() -> io::Result<Stream> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::SECURITY_IDENTIFICATION;
     for n in 0..10 {
         let path = format!(r"\\.\pipe\discord-ipc-{n}");
-        if let Ok(pipe) = Stream::options().read(true).write(true).open(path)
+        if let Ok(pipe) = Stream::options()
+            .read(true)
+            .write(true)
+            // Whoever answers learns who asks, and can't act in their name.
+            .security_qos_flags(SECURITY_IDENTIFICATION)
+            .open(path)
+            && is_in_this_session(&pipe)
             && let Ok(stream) = handshake(pipe, APPLICATION_ID)
         {
             return Ok(stream);
         }
     }
     Err(io::ErrorKind::NotConnected.into())
+}
+
+/// Whether the program behind `pipe` belongs to this sign-in. Any user of the computer can
+/// make a pipe of Discord's name.
+#[cfg(windows)]
+fn is_in_this_session(pipe: &Stream) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::Pipes::GetNamedPipeServerSessionId;
+    use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+    let (mut theirs, mut ours) = (0, 0);
+    // SAFETY: a live pipe and out slots.
+    unsafe {
+        GetNamedPipeServerSessionId(pipe.as_raw_handle(), &mut theirs) != 0
+            && ProcessIdToSessionId(std::process::id(), &mut ours) != 0
+            && theirs == ours
+    }
 }
 
 fn send(stream: &mut Stream, op: u32, data: &[u8]) -> io::Result<()> {
