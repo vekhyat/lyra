@@ -126,6 +126,10 @@ fn main() {
         custom_theme::initial_color_scheme(&saved)
     };
     let mut app = App::new(spec)
+        // Lyrics and the moving cover repaint the window, blurred glass included, for as long as
+        // music plays. Input lifts the limit for up to two seconds. Not on Windows, where Rune
+        // does not count touchpad scrolling as input.
+        .ambient_fps(if cfg!(windows) { 0.0 } else { 60.0 })
         .on_key_capture(keys::on_key_capture)
         .titlebar(titlebar)
         .color_scheme(initial_scheme)
