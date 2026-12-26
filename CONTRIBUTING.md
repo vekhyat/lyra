@@ -4,7 +4,7 @@ Thanks for your interest in contributing to Lyra!
 
 ## Getting Started
 
-1. Install the system libraries listed in [README.md](README.md#building-from-source) and
+1. Install the system libraries listed in [README.md](README.md#for-developers) and
    the Rust toolchain pinned in [`rust-toolchain.toml`](rust-toolchain.toml).
 2. Run Lyra with offline mock data — no Apple Music account or FairPlay libraries needed:
    ```bash

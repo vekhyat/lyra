@@ -2,83 +2,73 @@
 
 <img src="packaging/lyra.svg" width="96" height="96" alt="Lyra icon" />
 
-# Lyra: lossless Apple Music for Linux and Windows
+# Lyra — Apple Music for Linux and Windows
 
-**A native desktop player with Hi-Res Lossless audio and synced lyrics.**
+**A native, open-source Apple Music player with Hi-Res Lossless audio and synced lyrics.**
+
+[Install on Linux](#linux) · [Install on Windows](#windows) · [Website](https://vekhyat.github.io/lyra/)
 
 [![Latest Release](https://img.shields.io/github/v/release/vekhyat/lyra?style=for-the-badge&color=FA233B&label=Download)](https://github.com/vekhyat/lyra/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/vekhyat/lyra/ci.yml?branch=main&style=for-the-badge&label=CI)](https://github.com/vekhyat/lyra/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=for-the-badge)](LICENSE)
-[![Windows x64](https://img.shields.io/badge/Windows-x64-1f2937?style=for-the-badge)](#windows)
-[![Platform](https://img.shields.io/badge/Linux-x86__64%20%7C%20aarch64%20(experimental)-1f2937?style=for-the-badge)](#install)
-[![Support Lyra on Buy Me a Coffee](https://img.shields.io/badge/Support_Lyra-41414A?style=for-the-badge&logo=buymeacoffee&logoColor=FFDD00)](https://buymeacoffee.com/vekhyat)
 
-[Website](https://vekhyat.github.io/lyra/) · [Install](#install) · [Getting started](#getting-started) · [Features](#features) ·
-[Roadmap](#roadmap) · [FAQ](#faq) · [For developers](#for-developers)
+You’ll need an active Apple Music subscription to stream music.
 
-<br />
+[Features](#features) · [FAQ](#faq) · [Roadmap](#roadmap) · [For developers](#for-developers) · [Support Lyra](#support-lyra)
 
 <img src="assets/screenshots/home-dark.webp" alt="Lyra Home with Top Picks for You, Recently Played and synced lyrics" width="100%" />
 
-<sub>Captured in Lyra on Linux with a signed-in Apple Music account.</sub>
+<sub>Lyra on Linux, playing Tame Impala with synced lyrics.</sub>
 
 </div>
 
----
+Lyra is an unofficial Apple Music client for Linux and Windows. Search your library
+as you type, follow a song word by word, or save a playlist for a trip.
+On supported tracks, you can stream lossless audio at up to 24-bit/192 kHz.
+Lyra uses PipeWire on Linux and WASAPI on Windows.
 
-Lyra plays Apple Music on Linux and Windows. Stream Lossless and Hi-Res Lossless
-audio at up to 24-bit/192 kHz, follow synced lyrics word by word, and browse,
-search or download your music. Lyra uses PipeWire on Linux and WASAPI on Windows.
-
-The guide to [playing Apple Music lossless on Linux](https://vekhyat.github.io/lyra/apple-music-lossless-linux/)
-compares the available apps and shows how to check the sample rate reaching your DAC.
-
-> [!IMPORTANT]
-> Lyra is an independent, unofficial client. Apple Inc. does not make, support or
-> endorse it. You need an active Apple Music subscription to stream music. Lyra comes
-> with no warranty.
+Apple does not make, support or endorse Lyra.
 
 ## Install
 
 ### Windows
 
-1. On Windows 10 (version 1809 or later) or Windows 11, open the
-   [latest release](https://github.com/vekhyat/lyra/releases/latest).
-2. Under **Assets**, download `Lyra-<version>-x86_64-setup.exe` for x64 PCs.
-3. Run the installer and open **Lyra** from the Start menu. It installs for your
-   account without administrator rights.
+For x64 PCs running Windows 11 or Windows 10 version 1809 or later.
 
-The installer is unsigned, so Windows may show an unknown publisher warning.
-You can compare the file's SHA-256 hash with `SHA256SUMS` on the release page.
-To update, run the installer from the new release. To uninstall, use Windows Settings → Apps.
+1. Open the [latest release](https://github.com/vekhyat/lyra/releases/latest) and download
+   `Lyra-<version>-x86_64-setup.exe` under **Assets**.
+2. Run the installer. It installs Lyra for your account without administrator rights.
+3. Open **Lyra** from the Start menu and [sign in](#getting-started).
+
+> [!NOTE]
+> The installer is unsigned. Windows may show an unknown publisher warning.
+> You can check the installer’s SHA-256 hash against `SHA256SUMS` on the release page.
+
+To update, run the latest installer. To uninstall, open **Settings → Apps** in Windows.
 
 ### Linux
 
-Prebuilt releases target 64-bit `x86_64` Linux desktops running PipeWire, such as
-Ubuntu 24.04 or newer, Fedora, Arch Linux, CachyOS, Linux Mint and Pop!_OS.
+The Linux builds run on x86_64 desktops with PipeWire, including Ubuntu 24.04 or
+newer, Fedora, Arch Linux and CachyOS. Choose the terminal installer below,
+[download the AppImage](#appimage) or [use the AUR](#arch-linux-and-cachyos-aur).
 
-> [!NOTE]
-> Linux ARM64 (`aarch64`) support is experimental and build-from-source only until
-> prebuilt CI releases are published. Experimental source builds include 16 KiB-page
-> kernels such as Apple Silicon Linux. See [`android/aarch64/README.md`](android/aarch64/README.md)
-> and [For developers](#for-developers).
+On ARM64, including Apple Silicon Linux with 16 KiB pages, you’ll need to
+[build from source](android/aarch64/README.md). ARM64 support is experimental.
 
 #### One-line install
 
-This is the easiest way to install Lyra. Open a terminal, paste the command below and
-press Enter.
+Run this command in a terminal.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/vekhyat/lyra/main/install.sh | bash
 ```
 
-The script downloads the latest release, verifies it against the release `SHA256SUMS`
-file, installs Lyra in your home folder, and adds it to your application menu. Typing
-`lyra` in a terminal opens the terminal player, and `lyra-desktop` opens the window.
+The installer checks the download against `SHA256SUMS`, installs Lyra in your
+home folder and adds it to your app menu. Run `lyra-desktop` to open the window
+or `lyra` to use the terminal player.
 
-On Linux, open Settings and go to Software
-update to download, verify and install the update in place. This works for both the
-one-line install and the AppImage. Running the install command again also updates Lyra.
+For both the script and the AppImage, open **Settings → Software update** to
+install updates. You can also run the install command again.
 
 To uninstall Lyra, run the command below. Your account and settings stay in
 `~/.config/lyra`.
@@ -99,20 +89,18 @@ The AppImage needs no terminal.
 
 #### Arch Linux and CachyOS (AUR)
 
-AUR packaging for Arch Linux, CachyOS, EndeavourOS and other Arch-based distributions
-lives in [`packaging/aur/`](packaging/aur/README.md). Choose `lyra-bin` for prebuilt
-`x86_64` releases or `lyra-git` to build from source on `x86_64` and experimental
-`aarch64`. Read [`packaging/aur/README.md`](packaging/aur/README.md) for `makepkg -si`
-steps and dependency details.
+Choose `lyra-bin` for the prebuilt x86_64 release or `lyra-git` to build from
+source on x86_64 or ARM64. See the [AUR installation guide](packaging/aur/README.md)
+for dependencies and build instructions.
 
 ## Getting started
 
-1. Open Lyra from Start or your application menu, or double-click the AppImage.
-2. On first launch, Lyra downloads about 65 MB of Apple playback libraries and verifies
-   every file. A progress bar tracks the download, which usually takes about 10 seconds.
-3. Open Settings, go to Apple Music account, and sign in with your Apple ID and
-   password. If Apple asks for a verification code, enter the 6-digit code from your
-   trusted Apple device.
+1. Open Lyra and let it download and verify about 65 MB of Apple playback libraries.
+2. Go to **Settings → Apple Music account** and sign in with your Apple Account.
+3. If Apple asks for a verification code, enter the six digits from your trusted device.
+
+To check what’s playing, click the audio format badge in the playback bar.
+On Linux, you can also [check the sample rate reaching your DAC](https://vekhyat.github.io/lyra/apple-music-lossless-linux/).
 
 ## Features
 
@@ -140,14 +128,13 @@ steps and dependency details.
 
 <img src="assets/screenshots/now-playing.webp" alt="Full-screen synced lyrics for The Less I Know the Better" width="100%" />
 
-- **Word-by-word lyrics.** Follow lyrics line by line and word by word in the side
-  drawer or in full-screen Now Playing, which colors its background from the album art.
-- **Sing-Along (Beta).** Lower the vocals in real time right beside the synced lyrics
-  so you can sing along. Mono and surround tracks bypass vocal reduction automatically.
-- **Fonts.** Pick from 8 lyrics fonts (Sans, Serif, Poetic, Editorial, Display, Script,
-  Rounded and Mono) and set their size and weight. They all come with Lyra. Change the
-  font of the rest of Lyra too. Both accept any installed font by name, or `.ttf`, `.otf` and `.ttc` files from
-  `~/.config/lyra/fonts/`.
+- **Synced lyrics.** Press `L` to open the lyrics panel or `F` for full-screen
+  Now Playing. Click a line to jump to that part of the song.
+- **Sing-Along (Beta).** Turn down the vocals on stereo tracks while you sing.
+  Mono and surround tracks play unchanged.
+- **Fonts.** Choose from eight bundled lyrics fonts and adjust the size and weight.
+  Set the interface font separately. You can also use installed fonts or add
+  `.ttf`, `.otf` and `.ttc` files to the `fonts` folder in [Lyra’s settings directory](#faq).
 
 ### Themes and appearance
 
@@ -155,20 +142,15 @@ steps and dependency details.
 
 <img src="assets/screenshots/miniplayer.webp" alt="Lyra MiniPlayer showing Currents" width="100%" />
 
-- **Light, dark and built-in color palettes.** Follow your desktop theme or pick from 7
-  built-in palettes (Midnight, Nord, Catppuccin Mocha, Catppuccin Latte, Rosé Pine,
-  Gruvbox Dark and Solarized Dark). You can also load custom JSON themes from
-  `~/.config/lyra/themes/`.
-- **Custom accent colors.** Choose one of 6 preset accent dots or enter any `#RRGGBB`
-  hex color. Lyra adjusts text contrast automatically so labels stay readable.
-- **Playback bar styles and MiniPlayer.** Switch between Lyra's full-width playback bar
-  and a centered floating Apple Music playback bar modeled on macOS Tahoe Liquid Glass.
-  Shrink the app into a square or strip MiniPlayer with `Ctrl+Alt+M`.
-- **Motion, transparency and window frame.** Turn on Reduce motion to use simple
-  crossfades and stop background movement in Now Playing, or Reduce transparency to
-  replace blurred glass with solid panels. You can also try the optional Lyra window
-  frame (Beta) to put window buttons inside the top bar on KDE Plasma and other
-  desktops.
+- **Themes.** Follow your system’s light or dark mode, choose one of seven
+  built-in palettes or load a custom JSON theme from the `themes` folder in
+  Lyra’s settings directory. Pick an accent color or enter a hex value.
+- **MiniPlayer.** Press `Ctrl+Alt+M` to switch to a square player or a compact
+  strip. In the main window, choose a full-width or floating playback bar.
+- **Accessibility.** Reduce motion stops the moving background in Now Playing.
+  Reduce transparency replaces translucent panels with solid colors.
+- **Window frame (Beta).** Put the window buttons inside Lyra’s top bar on
+  KDE Plasma and other supported desktops.
 
 ### Library, playlists and discovery
 
@@ -179,129 +161,86 @@ steps and dependency details.
   </tr>
 </table>
 
-- **Catalog and library views.** Browse Home, New, Radio with live stations, Search
-  with results as you type in the catalog or your own library, Artists, Albums, Songs,
-  Made for You, Favorite Songs and Playlists.
-- **Browsing and sorting.** Albums mark popular songs with a star, newly added songs
-  show an unplayed dot until you listen, artist pages let you expand the full Top Songs
-  list, and the Songs tab sorts by Date Added.
-- **Queue and playlist tools.** Use Play Next and Play Last even while a track station
-  is playing, drag songs to reorder your queue or playlists, filter and sort inside any
-  playlist, and switch the Playlists page between Grid and List views.
-- **Smart Playlists (Beta) and Duplicate Finder (Beta).** Build automatic playlists
-  from rules such as genre, artist, play count or date added, and scan your library or
-  playlists to clean up repeated tracks.
-- **AutoPlay and Last.fm (Beta).** When your queue ends, AutoPlay continues with the songs
-  Apple Music picks, in Apple's order. Optional Last.fm scrobbling (Beta) is available in
-  Settings with keyring credential storage and offline queuing.
+- **Find music.** Search Apple Music or your library, browse an artist’s top songs,
+  or open Made for You for personalized mixes. A dot marks songs you haven’t played yet.
+- **Plan the queue.** Choose **Play Next** or **Play Last**, then drag tracks into
+  order. When the queue ends, AutoPlay can continue with Apple Music’s picks.
+- **Organize playlists.** Filter and sort tracks, switch between grid and list views,
+  or use Duplicate Finder (Beta) to spot repeated songs.
+- **Smart Playlists (Beta).** Pick rules such as genre, play count or date added.
+  Lyra adds songs as they match. For example, collect lossless tracks added this month.
+- **Last.fm (Beta).** Turn on scrobbling in Settings. Lyra queues listens while
+  you’re offline and sends them when you reconnect.
 
 ### Downloads and offline mode
 
-- **Download your music.** Pin songs, albums, playlists and uploaded library tracks to
-  your computer from their menus.
-- **Offline Mode (Beta).** Personal uploaded songs from your iCloud Music Library,
-  downloaded cover art, and browsing the Downloaded page work with zero internet
-  connection indefinitely. Downloaded Apple Music catalog songs keep playing offline
-  for about 4 hours while Apple's playback key stays valid, then need a brief internet
-  connection to refresh the key. Read [`OFFLINE_PLAYBACK.md`](OFFLINE_PLAYBACK.md) for
-  full details.
+Save songs, albums or playlists from their menus, then open **Downloaded**.
+Offline Mode is in beta. How long a download plays depends on where it came from.
+
+| Download | Offline playback |
+| --- | --- |
+| Apple Music catalog | About four hours, until the playback key expires. Reconnect briefly to refresh it. |
+| Your own uploads to iCloud Music Library | No time limit. |
+
+See [Offline playback](OFFLINE_PLAYBACK.md) for details.
 
 ### Terminal and desktop
 
 <img src="assets/screenshots/terminal.webp" alt="The terminal player controlling the desktop playback queue" width="100%" />
 
-- **Terminal player and command-line tool (Beta).** Type `lyra` to browse and play your
-  library in the terminal. It controls the Lyra window if one is open and plays on its own
-  if not. Scripts can use `lyra status`, `play`, `pause`, `next`, `seek` and `vol`.
-  `lyra-cli` is the same command.
-- **Desktop integration.** Media keys, lock-screen controls, system tray controls,
-  track notifications and automatic idle suspend inhibition work out of the box. Turn
-  on Discord Rich Presence in Settings under Desktop & MiniPlayer to show the current
-  track on your Discord profile. Sharing is off by default and stops when you pause.
-- **Keyboard and mouse shortcuts.** Press `Space` to play or pause, `F` for full-screen
-  Now Playing, `L` to toggle lyrics, `/` or `Ctrl+F` to search, `Ctrl+L` to jump to the
-  current song's album, `Left` and `Right` to seek 10 seconds, `Ctrl+Left` and
-  `Ctrl+Right` to skip tracks, `Up` and `Down` to change volume, `M` to mute, and
-  mouse Back and Forward side buttons to move through pages.
+- **Terminal player (Beta).** On Linux, run `lyra` to control the desktop app over
+  D-Bus or play music independently. Try `lyra status`, `lyra next` or `lyra vol 50`.
+  On Windows, run `lyra-cli.exe tui` from the installation folder for standalone playback.
+
+- **Desktop controls.** Use media keys to control playback. On Linux, Lyra also
+  supports MPRIS, tray controls and lock-screen playback controls.
+- **Discord Rich Presence.** To share the current track, open **Settings → Desktop
+  & MiniPlayer**. Sharing is off by default and stops when you pause.
+
+| Action | Shortcut |
+| --- | --- |
+| Play or pause · Mute | `Space` · `M` |
+| Full-screen Now Playing · Lyrics | `F` · `L` |
+| Search · Open the current album | `/` or `Ctrl+F` · `Ctrl+L` |
+| Seek 10 seconds · Skip tracks | `←` / `→` · `Ctrl+←` / `Ctrl+→` |
+| Change volume · Navigate pages | `↑` / `↓` · Mouse Back / Forward |
 
 ## Roadmap
 
-Items checked below are available today. Remaining items have no release date yet and
-may change order. Open a [feature request](https://github.com/vekhyat/lyra/issues/new?template=feature_request.yml)
-to suggest something new or vote on upcoming work.
-
-### Playback and sound
-
-- [x] True gapless playback with no silence between tracks.
-- [x] Adjustable crossfade between songs.
-- [x] AutoMix (Beta) beat-aligned transitions.
-- [x] Sound Check loudness normalization.
-- [x] Dolby Atmos and Headphone Spatial Audio (Beta).
-
-### Listening and discovery
-
-- [x] AutoPlay with Apple Music's own picks.
-- [x] Sing-Along (Beta) vocal reduction alongside synced lyrics.
-- [x] Last.fm scrobbling (Beta) in Settings with keyring storage and offline queuing.
-
-### Library and playlists
-
-- [x] Rule-based Smart Playlists (Beta).
-- [x] Duplicate Finder (Beta) for playlists and library songs.
-- [x] Unplayed dots on newly added songs and popular-song star markers on albums.
-- [x] Sorting and filtering inside playlists, plus Grid and List views on Playlists.
-
-### Offline and platforms
-
-- [x] Offline Mode (Beta) with zero-network playback for uploaded tracks and short-term
-  (~4 hour) offline playback for downloaded Apple Music catalog tracks.
-- [x] Terminal player (`lyra`), D-Bus remote control and standalone terminal playback
-  (Beta).
-- [ ] Prebuilt Linux ARM64 (`aarch64`) CI releases (experimental build-from-source today).
-- [x] Windows x64 installer.
-
-### Customization and security
-
-- [x] Built-in color themes, custom JSON palettes, custom accent hex colors and custom
-  interface and lyrics fonts.
-- [x] Full security audit and hardening pass (see [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md)).
+Prebuilt Linux ARM64 packages are planned. For shipped features, see the
+[changelog](CHANGELOG.md). To suggest a change, [open a feature request](https://github.com/vekhyat/lyra/issues/new?template=feature_request.yml).
 
 ## FAQ
 
 <details>
 <summary><strong>Why does Lyra download about 65 MB on first launch?</strong></summary>
 
-Lyra uses Apple's Android FairPlay libraries to decrypt Apple Music streams. Lyra
-cannot legally bundle those libraries inside its release downloads. On first launch,
-Lyra downloads them from the commit pinned in
-[`android/fairplay-libs.lock`](android/fairplay-libs.lock), checks every file's
-SHA-256 hash, and stores them in `~/.config/lyra/fairplay/rootfs/system/lib64`. To
-repair them later, run `~/.local/lib/lyra/fetch-fairplay-libs.sh`.
+Lyra needs Apple’s Android FairPlay libraries to play protected streams.
+The libraries are downloaded separately. Lyra checks each file against the
+[expected SHA-256 hashes](android/fairplay-libs.lock) before using it.
+
+On Linux, if you installed Lyra with the one-line command, you can repair the
+libraries by running `~/.local/lib/lyra/fetch-fairplay-libs.sh`.
 
 </details>
 
 <details>
 <summary><strong>Where does Lyra store my login and settings?</strong></summary>
 
-- Lyra stores your Apple Music and Last.fm credentials in your system keyring through
-  the Secret Service API. If no keyring is available, Lyra stores them in
-  `~/.config/lyra/credentials.json` with mode `0600`, readable only by your user.
-- Lyra keeps your FairPlay playback session in `~/.config/lyra/fairplay/files` with
-  private user-only permissions.
-- Uninstalling Lyra does not delete `~/.config/lyra`.
+Lyra keeps settings in `~/.config/lyra` on Linux and `%APPDATA%\lyra` on Windows.
+It stores the playback session under `fairplay/files` in that folder.
+
+Lyra first tries the operating system’s credential store. If it’s unavailable,
+Lyra can save Apple Music credentials in `credentials.json` and Last.fm credentials
+in `lastfm.json` in the settings folder. Keep these files private.
 
 </details>
 
 <details>
 <summary><strong>Can I listen without an internet connection?</strong></summary>
 
-Yes, depending on whether the song is a personal upload or from the Apple Music
-catalog. Songs you uploaded to your iCloud Music Library, downloaded cover art, and
-browsing your Downloaded view work completely offline with no time limit. Downloaded
-Apple Music catalog tracks keep playing offline while Apple's FairPlay playback key
-stays valid (typically about 4 hours), after which you need to reconnect briefly so
-Apple can refresh the key. See [`OFFLINE_PLAYBACK.md`](OFFLINE_PLAYBACK.md) for the
-full technical breakdown.
+Yes. [Offline Mode](#downloads-and-offline-mode) supports Apple Music downloads
+and your own uploads. Catalog downloads need a connection every few hours.
 
 </details>
 
