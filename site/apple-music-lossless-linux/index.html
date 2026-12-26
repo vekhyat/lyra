@@ -3,16 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Set up lossless Apple Music on Linux</title>
-<meta name="description" content="Set up Apple Music lossless playback in Lyra on Linux. Check the stream format, compare sample rates in PipeWire and see what your audio device receives.">
+<title>Lossless Apple Music for Linux | Lyra</title>
+<meta name="description" content="Play lossless Apple Music on Linux with Lyra, a native, open source player. Stream up to 24-bit/192 kHz and check the sample rate your DAC receives.">
 <link rel="canonical" href="https://vekhyat.github.io/lyra/apple-music-lossless-linux/">
 <link rel="icon" href="../lyra.svg" type="image/svg+xml">
 <link rel="preload" href="../fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="../style.css">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Lyra">
-<meta property="og:title" content="Set up lossless Apple Music on Linux">
-<meta property="og:description" content="Set up Apple Music lossless playback in Lyra on Linux. Check the stream format, compare sample rates in PipeWire and see what your audio device receives.">
+<meta property="og:title" content="Lossless Apple Music for Linux | Lyra">
+<meta property="og:description" content="Play lossless Apple Music on Linux with Lyra, a native, open source player. Stream up to 24-bit/192 kHz and check the sample rate your DAC receives.">
 <meta property="og:url" content="https://vekhyat.github.io/lyra/apple-music-lossless-linux/">
 <meta property="og:image" content="https://vekhyat.github.io/lyra/og.png">
 <meta property="og:image:width" content="1280">
@@ -23,12 +23,12 @@
 {
  "@context": "https://schema.org",
  "@type": "TechArticle",
- "headline": "Set up lossless Apple Music on Linux",
- "description": "Set up Apple Music lossless playback in Lyra on Linux. Check the stream format, compare sample rates in PipeWire and see what your audio device receives.",
+ "headline": "Lossless Apple Music for Linux",
+ "description": "Play lossless Apple Music on Linux with Lyra, a native, open source player. Stream up to 24-bit/192 kHz and check the sample rate your DAC receives.",
  "url": "https://vekhyat.github.io/lyra/apple-music-lossless-linux/",
  "image": "https://vekhyat.github.io/lyra/og.png",
  "datePublished": "2026-12-23",
- "dateModified": "2026-12-25",
+ "dateModified": "2026-12-26",
  "author": {
   "@type": "Person",
   "name": "Vekhyat Jain",
@@ -50,8 +50,8 @@
 </header>
 <main class="guide wrap">
   <div class="intro">
-    <h1>Lossless Apple Music on Linux</h1>
-    <p><a href="../">Lyra</a> can stream Apple Lossless (ALAC) at up to <span class="nowrap">24-bit/192 kHz</span>. Check the stream in Lyra first, then check the sample rate your audio device receives.</p>
+    <h1>Lossless Apple Music for Linux</h1>
+    <p><a href="../">Lyra</a> is a native Apple Music player for Linux that streams Apple Lossless (ALAC) at up to <span class="nowrap">24-bit/192 kHz</span>. Check the stream in Lyra first, then check the sample rate your audio device receives.</p>
   </div>
   <nav class="contents" aria-label="On this page">
     <strong>On this page</strong>
@@ -83,7 +83,7 @@
     </section>
     <section id="pipewire">
       <h2>Allow PipeWire to switch rates</h2>
-      <p>Lyra requests the song’s sample rate even when another app uses the same output. PipeWire must allow that rate and the device must support it. If the rates match, you can skip this section.</p>
+      <p>Lyra requests the song's sample rate even when another app uses the same output. PipeWire must allow that rate and the device must support it. If the rates match, you can skip this section.</p>
       <p><a href="https://docs.pipewire.org/page_man_pipewire_conf_5.html">PipeWire disables rate switching by default</a> because it can cause problems with some kernels and Bluetooth devices.</p>
       <p>To allow rate switching, create the configuration directory if needed.</p>
       <pre><code>mkdir -p ~/.config/pipewire/pipewire.conf.d</code></pre>

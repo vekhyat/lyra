@@ -2,7 +2,7 @@
 
 <img src="packaging/lyra.svg" width="96" height="96" alt="Lyra icon" />
 
-# Lyra — Apple Music for Linux and Windows
+# Lyra: lossless Apple Music for Linux and Windows
 
 **A native, open-source Apple Music player with Hi-Res Lossless audio and synced lyrics.**
 
@@ -22,10 +22,10 @@ Lyra is unofficial. Streaming requires an active Apple Music subscription.
 
 </div>
 
-Lyra is a native Apple Music client for Linux and Windows. Search your library
-as you type, follow a song word by word, or [save a playlist for offline listening](#downloads-and-offline-mode).
-On supported tracks, you can stream lossless audio at up to 24-bit/192 kHz.
-Lyra uses PipeWire on Linux and WASAPI on Windows.
+Lyra is a native Apple Music client for Linux and Windows. It streams lossless
+audio at up to 24-bit/192 kHz, through PipeWire on Linux and WASAPI on Windows.
+Lyrics are highlighted word by word as the song plays, and you can
+[download music for offline listening](#downloads-and-offline-mode).
 
 Apple does not make, support or endorse Lyra.
 
@@ -42,7 +42,7 @@ For x64 PCs running Windows 11 or Windows 10 version 1809 or later.
 
 > [!NOTE]
 > The installer is unsigned. Windows may show an unknown publisher warning.
-> You can check the installer’s SHA-256 hash against `SHA256SUMS` on the release page.
+> You can check the installer's SHA-256 hash against `SHA256SUMS` on the release page.
 
 To update, run the latest installer. To uninstall, open **Settings → Apps** in Windows.
 
@@ -52,7 +52,7 @@ The Linux builds run on x86_64 desktops with PipeWire, including Ubuntu 24.04 or
 newer, Fedora, Arch Linux and CachyOS. Choose the terminal installer below,
 [download the AppImage](#appimage) or [use the AUR](#arch-linux-and-cachyos-aur).
 
-On ARM64, including Apple Silicon Linux with 16 KiB pages, you’ll need to
+On ARM64, including Apple Silicon Linux with 16 KiB pages, you'll need to
 [build from source](android/aarch64/README.md). ARM64 support is experimental.
 
 #### One-line install
@@ -99,8 +99,10 @@ for dependencies and build instructions.
 2. Go to **Settings → Apple Music account** and sign in with your Apple Account.
 3. If Apple asks for a verification code, enter the six digits from your trusted device.
 
-To check what’s playing, click the audio format badge in the playback bar.
-On Linux, you can also [check the sample rate reaching your DAC](https://vekhyat.github.io/lyra/apple-music-lossless-linux/).
+To check what's playing, click the audio format badge in the playback bar.
+To set the right sample rate for your DAC, follow the lossless audio guide for
+[Linux](https://vekhyat.github.io/lyra/apple-music-lossless-linux/) or
+[Windows](https://vekhyat.github.io/lyra/apple-music-lossless-windows/).
 
 ## Features
 
@@ -108,21 +110,19 @@ On Linux, you can also [check the sample rate reaching your DAC](https://vekhyat
 
 <img src="assets/screenshots/sound.webp" alt="Lossless audio details for The Less I Know the Better" width="100%" />
 
-- **Lossless and Hi-Res audio.** Stream ALAC at up to 24-bit/192 kHz through
-  PipeWire on Linux or WASAPI on Windows. Click the audio format badge to check or
-  change your stream quality.
-- **Dolby Atmos and spatial audio.** Turn on Dolby Atmos in Settings for discrete 5.1
-  and 7.1 surround output on multichannel receivers, or enable Headphone Spatial Audio
-  (Beta) for 7.1.4 binaural rendering on stereo headphones and USB DACs.
-- **Gapless, crossfade and AutoMix.** Play live albums and DJ sets with no silence
-  between tracks, blend songs with an adjustable crossfade, or try AutoMix (Beta) to
-  beat-align transitions between songs.
-- **Sound Check and 10-band equalizer.** Keep volume consistent across tracks with
-  Sound Check loudness normalization, and shape your sound with a 10-band equalizer
-  and presets.
-- **Audio output picker and adaptive quality.** Switch speakers, headphones or
-  USB DACs directly inside Lyra. On a slow network, Lyra steps down to a lighter stream
-  instead of stopping and returns to lossless when your connection recovers.
+- **Lossless and Hi-Res audio.** Stream ALAC at up to 24-bit/192 kHz. Click the
+  audio format badge to check or change the stream quality.
+- **Dolby Atmos and spatial audio.** Turn on Dolby Atmos in Settings to play
+  5.1 and 7.1 surround on a multichannel receiver. For stereo headphones, turn on
+  Headphone Spatial Audio (Beta), which renders 7.1.4 Atmos on two channels.
+- **Gapless, crossfade and AutoMix.** Live albums and DJ sets play with no silence
+  between tracks. You can also set a crossfade, or try AutoMix (Beta), which matches
+  the beats of two songs as one fades into the other.
+- **Sound Check and 10-band equalizer.** Sound Check plays every song at about the
+  same loudness. The equalizer has presets, and you can adjust each band.
+- **Audio output picker.** Choose your speakers, headphones or USB DAC in Lyra.
+- **Slow connections.** If the network can't keep up, Lyra switches to a lower
+  bitrate. It goes back to lossless when the connection recovers.
 
 ### Synced lyrics and Sing-Along
 
@@ -134,7 +134,7 @@ On Linux, you can also [check the sample rate reaching your DAC](https://vekhyat
   Mono and surround tracks play unchanged.
 - **Fonts.** Choose from eight bundled lyrics fonts and adjust the size and weight.
   Set the interface font separately. You can also use installed fonts or add
-  `.ttf`, `.otf` and `.ttc` files to the `fonts` folder in Lyra’s settings directory (see the [FAQ](#faq)).
+  `.ttf`, `.otf` and `.ttc` files to the `fonts` folder in Lyra's settings directory (see the [FAQ](#faq)).
 
 ### Themes and appearance
 
@@ -142,35 +142,35 @@ On Linux, you can also [check the sample rate reaching your DAC](https://vekhyat
 
 <img src="assets/screenshots/miniplayer.webp" alt="Lyra MiniPlayer showing Currents" width="100%" />
 
-- **Themes.** Follow your system’s light or dark mode, choose one of seven
+- **Themes.** Follow your system's light or dark mode, choose one of seven
   built-in palettes or load a custom JSON theme from the `themes` folder in
-  Lyra’s settings directory. Pick an accent color or enter a hex value.
+  Lyra's settings directory. Pick an accent color or enter a hex value.
 - **MiniPlayer.** Press `Ctrl+Alt+M` to switch to a square player or a compact
   strip. In the main window, choose a full-width or floating playback bar.
 - **Accessibility.** Reduce motion stops the moving background in Now Playing.
   Reduce transparency replaces translucent panels with solid colors.
-- **Linux window frame (Beta).** Put the window buttons inside Lyra’s top bar on
+- **Linux window frame (Beta).** Put the window buttons inside Lyra's top bar on
   KDE Plasma and other supported desktops.
 
 ### Library, playlists and discovery
 
 <table>
   <tr>
-    <td width="50%"><img src="assets/screenshots/artist.webp" alt="Tame Impala’s artist page with Top Songs and albums" /></td>
+    <td width="50%"><img src="assets/screenshots/artist.webp" alt="Tame Impala's artist page with Top Songs and albums" /></td>
     <td width="50%"><img src="assets/screenshots/smart-playlist.webp" alt="Hi-Res and Lossless Smart Playlist" /></td>
   </tr>
 </table>
 
-- **Find music.** Search Apple Music or your library, browse an artist’s top songs,
-  or open Made for You for personalized mixes. A dot marks songs you haven’t played yet.
+- **Find music.** Search Apple Music or your library, browse an artist's top songs,
+  or open Made for You for personalized mixes. A dot marks songs you haven't played yet.
 - **Plan the queue.** Choose **Play Next** or **Play Last**, then drag tracks into
-  order. When the queue ends, AutoPlay can continue with Apple Music’s picks.
+  order. When the queue ends, AutoPlay can continue with Apple Music's picks.
 - **Organize playlists.** Filter and sort tracks, switch between grid and list views,
   or use Duplicate Finder (Beta) to spot repeated songs.
 - **Smart Playlists (Beta).** Pick rules such as genre, play count or date added.
   Lyra adds songs as they match. For example, collect lossless tracks added this month.
 - **Last.fm (Beta).** Turn on scrobbling in Settings. Lyra queues listens while
-  you’re offline and sends them when you reconnect.
+  you're offline and sends them when you reconnect.
 
 ### Downloads and offline mode
 
@@ -215,7 +215,7 @@ Prebuilt Linux ARM64 packages are planned. For shipped features, see the
 <details>
 <summary><strong>Why does Lyra download about 65 MB on first launch?</strong></summary>
 
-Lyra needs Apple’s Android FairPlay libraries to play protected streams.
+Lyra needs Apple's Android FairPlay libraries to play protected streams.
 The libraries are downloaded separately. Lyra checks each file against the
 [expected SHA-256 hashes](android/fairplay-libs.lock) before using it.
 
@@ -230,7 +230,7 @@ libraries by running `~/.local/lib/lyra/fetch-fairplay-libs.sh`.
 Lyra keeps settings in `~/.config/lyra` on Linux and `%APPDATA%\lyra` on Windows.
 It stores the playback session under `fairplay/files` in that folder.
 
-Lyra first tries the operating system’s credential store. If it’s unavailable,
+Lyra first tries the operating system's credential store. If it's unavailable,
 Lyra can save Apple Music credentials in `credentials.json` and Last.fm credentials
 in `lastfm.json` in the settings folder. Keep these files private.
 
@@ -260,11 +260,9 @@ On Windows, shared mode uses the output format selected in Windows sound setting
 
 ## Support Lyra
 
-Lyra is free and open source under the MIT License. If Lyra works well for you and you
-want to support development, you can send a tip on
-[Buy Me a Coffee](https://buymeacoffee.com/vekhyat).
-
-You can also help by reporting bugs, suggesting features or opening a pull request.
+Lyra is free. To support development, you can send a tip on
+[Buy Me a Coffee](https://buymeacoffee.com/vekhyat). Bug reports, feature requests
+and pull requests help too.
 
 ---
 
@@ -367,7 +365,7 @@ audio CLI.
   [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - To contribute, read [CONTRIBUTING.md](CONTRIBUTING.md).
 - To report a security issue privately, follow [SECURITY.md](SECURITY.md).
-- Release notes live in [CHANGELOG.md](CHANGELOG.md).
+- Release notes are in [CHANGELOG.md](CHANGELOG.md).
 - Lyra uses the [MIT License](LICENSE). `android/libhybris-core.so` and
   `android/hybris-linker/q.so` use the Apache-2.0 license, as explained in
   [`android/NOTICE`](android/NOTICE).
