@@ -2,9 +2,11 @@
 
 <img src="packaging/lyra.svg" width="96" height="96" alt="Lyra icon" />
 
-# Lyra: lossless Apple Music for Linux and Windows
+# Lyra: lossless Apple Music for Linux
 
 **A native, open-source Apple Music player with Hi-Res Lossless audio and synced lyrics.**
+
+Also available for Windows 10 and 11.
 
 [Install on Linux](#linux) · [Install on Windows](#windows) · [Website](https://vekhyat.github.io/lyra/)
 
@@ -30,21 +32,6 @@ Lyrics are highlighted word by word as the song plays, and you can
 Apple does not make, support or endorse Lyra.
 
 ## Install
-
-### Windows
-
-For x64 PCs running Windows 11 or Windows 10 version 1809 or later.
-
-1. Open the [latest release](https://github.com/vekhyat/lyra/releases/latest) and download
-   `Lyra-<version>-x86_64-setup.exe` under **Assets**.
-2. Run the installer. It installs Lyra for your account without administrator rights.
-3. Open **Lyra** from the Start menu and [sign in](#getting-started).
-
-> [!NOTE]
-> The installer is unsigned. Windows may show an unknown publisher warning.
-> You can check the installer's SHA-256 hash against `SHA256SUMS` on the release page.
-
-To update, run the latest installer. To uninstall, open **Settings → Apps** in Windows.
 
 ### Linux
 
@@ -92,6 +79,21 @@ The AppImage needs no terminal.
 Choose `lyra-bin` for the prebuilt x86_64 release or `lyra-git` to build from
 source on x86_64 or ARM64. See the [AUR installation guide](packaging/aur/README.md)
 for dependencies and build instructions.
+
+### Windows
+
+For x64 PCs running Windows 11 or Windows 10 version 1809 or later.
+
+1. Open the [latest release](https://github.com/vekhyat/lyra/releases/latest) and download
+   `Lyra-<version>-x86_64-setup.exe` under **Assets**.
+2. Run the installer. It installs Lyra for your account without administrator rights.
+3. Open **Lyra** from the Start menu and [sign in](#getting-started).
+
+> [!NOTE]
+> The installer is unsigned. Windows may show an unknown publisher warning.
+> You can check the installer's SHA-256 hash against `SHA256SUMS` on the release page.
+
+To update, run the latest installer. To uninstall, open **Settings → Apps** in Windows.
 
 ## Getting started
 
