@@ -2,11 +2,9 @@
 
 <img src="packaging/lyra.svg" width="96" height="96" alt="Lyra icon" />
 
-# Lyra: lossless Apple Music for Linux
+# Lyra, Hi-res Lossless Apple Music for Linux and Windows
 
 **A native, open-source Apple Music player with Hi-Res Lossless audio and synced lyrics.**
-
-Also available for Windows 10 and 11.
 
 [Install on Linux](#linux) · [Install on Windows](#windows) · [Website](https://vekhyat.github.io/lyra/)
 
