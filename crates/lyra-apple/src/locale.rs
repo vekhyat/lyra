@@ -54,7 +54,7 @@ pub(crate) fn resolve_storefront(
     }
 }
 
-/// `en_IN.UTF-8` → `en-IN`. `C` and `POSIX` are not language tags.
+/// `en_IN.UTF-8` → `en-IN`, `zh-Hans-CN` → `zh-Hans-CN`. `C` and `POSIX` are not language tags.
 pub(crate) fn locale_to_bcp47(raw: &str) -> Option<String> {
     let raw = raw.trim();
     if raw.is_empty() || raw.eq_ignore_ascii_case("C") || raw.eq_ignore_ascii_case("POSIX") {
@@ -67,6 +67,19 @@ pub(crate) fn locale_to_bcp47(raw: &str) -> Option<String> {
         return None;
     }
     match parts.next() {
+        Some(part) if part.len() == 4 && part.bytes().all(|b| b.is_ascii_alphabetic()) => {
+            let mut chars = part.chars();
+            let first = chars.next()?.to_ascii_uppercase();
+            let script = format!("{first}{}", chars.as_str().to_ascii_lowercase());
+            match parts.next() {
+                Some(region)
+                    if region.len() == 2 && region.bytes().all(|b| b.is_ascii_alphabetic()) =>
+                {
+                    Some(format!("{lang}-{script}-{}", region.to_ascii_uppercase()))
+                }
+                _ => Some(format!("{lang}-{script}")),
+            }
+        }
         Some(region) if region.len() == 2 && region.bytes().all(|b| b.is_ascii_alphabetic()) => {
             Some(format!("{lang}-{}", region.to_ascii_uppercase()))
         }
@@ -135,10 +148,13 @@ pub(crate) fn pick_language(
 ) -> String {
     let system = system.map(str::trim).filter(|t| !t.is_empty());
     if !supported.is_empty() {
-        if let Some(sys) = system
-            && let Some(&hit) = supported.iter().find(|t| same_tag(t, sys))
-        {
-            return hit.to_string();
+        if let Some(sys) = system {
+            if let Some(&hit) = supported.iter().find(|t| same_tag(t, sys)) {
+                return hit.to_string();
+            }
+            if let Some(&hit) = match_chinese_tag(sys, supported) {
+                return hit.to_string();
+            }
         }
         if let Some(def) = default_tag.map(str::trim).filter(|t| !t.is_empty()) {
             return def.to_string();
@@ -152,6 +168,24 @@ pub(crate) fn pick_language(
         .filter(|t| !t.is_empty())
         .unwrap_or("en-US")
         .to_string()
+}
+
+fn match_chinese_tag<'a>(sys: &str, supported: &'a [&'a str]) -> Option<&'a &'a str> {
+    let norm = sys.trim().replace('_', "-").to_ascii_lowercase();
+    let candidates: &[&str] = match norm.as_str() {
+        "zh-cn" | "zh-sg" | "zh-hans" | "zh-hans-cn" | "zh" => &["zh-hans-cn", "zh-hans", "zh-cn"],
+        "zh-tw" | "zh-hant-tw" => &["zh-hant-tw", "zh-hant-hk", "zh-hant", "zh-tw"],
+        "zh-hk" | "zh-mo" | "zh-hant-hk" | "zh-hant" => {
+            &["zh-hant-hk", "zh-hant-tw", "zh-hant", "zh-hk"]
+        }
+        _ => return None,
+    };
+    for cand in candidates {
+        if let Some(hit) = supported.iter().find(|t| same_tag(t, cand)) {
+            return Some(hit);
+        }
+    }
+    None
 }
 
 fn same_tag(left: &str, right: &str) -> bool {
@@ -222,6 +256,17 @@ mod tests {
         assert_eq!(pick_language(None, Some("en-GB"), &supported), "en-GB");
         assert_eq!(pick_language(Some("hi-IN"), None, &[]), "hi-IN");
         assert_eq!(pick_language(None, Some("ja-JP"), &[]), "ja-JP");
+        assert_eq!(locale_to_bcp47("zh_CN.UTF-8").as_deref(), Some("zh-CN"));
+        assert_eq!(locale_to_bcp47("zh-Hans-CN").as_deref(), Some("zh-Hans-CN"));
+        let us_supported = ["en-US", "es-MX", "zh-Hans-CN", "zh-Hant-TW"];
+        assert_eq!(
+            pick_language(Some("zh-CN"), Some("en-US"), &us_supported),
+            "zh-Hans-CN"
+        );
+        assert_eq!(
+            pick_language(Some("zh-TW"), Some("en-US"), &us_supported),
+            "zh-Hant-TW"
+        );
         assert_eq!(fallback_language("jp"), Some("ja-JP"));
         assert_eq!(fallback_language("zz"), None);
     }
