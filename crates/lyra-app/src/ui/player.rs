@@ -1360,15 +1360,23 @@ pub(super) fn volume_slider(
                     s.set_volume(if max { 1.0 } else { 0.0 });
                     s.save_soon();
                 })
-                .on_drag(|s: &mut Lyra, d: &mut rune::Drag, _tx: &mut rune::Tx| {
-                    let f = (d.x / d.w.max(1.0)).clamp(0.0, 1.0);
-                    if d.phase == Phase::Up {
-                        s.set_volume(f);
-                        s.save_soon();
-                    } else {
-                        s.volume = f;
-                    }
-                })
+                .on_drag(
+                    move |s: &mut Lyra, d: &mut rune::Drag, _tx: &mut rune::Tx| {
+                        let travel = (d.w - thumb).max(1.0);
+                        if d.phase == Phase::Down {
+                            // Pressing the knob off its middle must not move it.
+                            let off = d.x - (s.volume * travel + thumb / 2.0);
+                            d.data = if off.abs() <= thumb / 2.0 { off } else { 0.0 };
+                        }
+                        let f = ((d.x - d.data - thumb / 2.0) / travel).clamp(0.0, 1.0);
+                        if d.phase == Phase::Up {
+                            s.set_volume(f);
+                            s.save_soon();
+                        } else {
+                            s.preview_volume(f);
+                        }
+                    },
+                )
                 .child(
                     el().w(w)
                         .h(3.5)

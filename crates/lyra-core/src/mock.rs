@@ -1380,6 +1380,7 @@ struct MockTransport {
     started: Option<Instant>,
     offset: Duration,
     playing: bool,
+    volume: u8,
     output_device: String,
     equalizer: EqualizerSettings,
     transition_mode: TransitionMode,
@@ -1462,6 +1463,11 @@ impl MockPlayback {
             length: MOCK_MIX,
             transition_seq: t.transitions + u64::from(!mix.flipped),
         })
+    }
+
+    /// Returns the currently configured volume (0–100) on this mock backend.
+    pub fn volume(&self) -> u8 {
+        lock(&self.t).volume
     }
 
     /// Returns the currently configured transition mode on this mock backend.
@@ -1592,7 +1598,8 @@ impl Playback for MockPlayback {
         Ok(())
     }
 
-    fn set_volume(&self, _: u8) -> Result<()> {
+    fn set_volume(&self, volume: u8) -> Result<()> {
+        lock(&self.t).volume = volume.min(100);
         Ok(())
     }
 

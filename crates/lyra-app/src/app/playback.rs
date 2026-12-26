@@ -868,6 +868,17 @@ impl Lyra {
         self.sync_mpris();
     }
 
+    /// The volume while its slider is dragged: heard at once, and kept by [`Self::set_volume`]
+    /// on release.
+    pub fn preview_volume(&mut self, v: f32) {
+        let before = (self.volume * 100.0).round();
+        self.volume = v.clamp(0.0, 1.0);
+        if (self.volume * 100.0).round() != before {
+            self.choose_volume();
+            self.spawn("volume", |be| be.apply_volume(), |_, _| false);
+        }
+    }
+
     pub(super) fn choose_volume(&self) {
         self.be.choose_volume((self.volume * 100.0).round() as u8);
     }
@@ -1848,6 +1859,83 @@ mod tests {
         let back = s.back.len();
         s.open_current();
         assert_eq!(s.back.len(), back, "already on the album, so history stays");
+    }
+
+    #[test]
+    fn dragging_the_volume_is_heard_live_and_saved_on_release() {
+        use rune::{Env, Runtime};
+        use std::sync::Arc;
+
+        // Always disable prefs flushing before `Lyra::drop`, even if an assertion panics.
+        struct NoSave(Runtime<Lyra>);
+        impl Drop for NoSave {
+            fn drop(&mut self) {
+                self.0.state.sync = true;
+                self.0.state.prefs_save_at = None;
+            }
+        }
+
+        let playback = Arc::new(lyra_core::mock::MockPlayback::default());
+        let mut app = Lyra::new(
+            Backend::with_playback(playback.clone()),
+            Saved {
+                volume: 0.8,
+                unmuted_volume: 0.8,
+                ..Saved::default()
+            },
+        );
+        app.sync = true;
+        app.boot();
+        assert_eq!(playback.volume(), 80);
+
+        // Run spawned playback calls inline while keeping `save_soon()` observable.
+        app.sync = false;
+        app.defer_spawns = true;
+        app.prefs_save_at = None;
+
+        let mut guard = NoSave(Runtime::new(
+            app,
+            crate::ui::view,
+            (1280.0, 800.0),
+            Env::default(),
+        ));
+        let rt = &mut guard.0;
+        rt.frame(0.0);
+        rt.frame(0.5);
+
+        let r = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("vol-hit") && !e.exiting)
+            .expect("volume slider missing")
+            .rect;
+        let y = r[1] + r[3] * 0.5;
+        // The middle of the 10 pt knob at a volume.
+        let at = |volume: f32| r[0] + 5.0 + (r[2] - 10.0) * volume;
+
+        rt.pointer_move(at(0.8) + 3.0, y);
+        rt.pointer_down(at(0.8) + 3.0, y);
+        rt.frame(0.05);
+        assert_eq!(playback.volume(), 80, "pressing the knob keeps the volume");
+
+        for (volume, heard) in [(0.3, 30), (0.01, 1)] {
+            rt.pointer_move(at(volume) + 3.0, y);
+            rt.frame(0.05);
+            assert_eq!(playback.volume(), heard, "heard before release");
+            assert!(rt.state.prefs_save_at.is_none(), "not saved mid-drag");
+        }
+
+        rt.pointer_up(at(0.0), y);
+        rt.frame(0.05);
+        assert_eq!(rt.state.volume, 0.0);
+        assert_eq!(playback.volume(), 0);
+        assert!(rt.state.prefs_save_at.is_some(), "saved on release");
+        assert!((rt.state.unmuted_volume - 0.8).abs() < 1e-6);
+
+        rt.pointer_down(at(0.6), y);
+        rt.frame(0.05);
+        assert_eq!(playback.volume(), 60, "a press on the track goes there");
+        rt.pointer_up(at(0.6), y);
     }
 
     #[test]

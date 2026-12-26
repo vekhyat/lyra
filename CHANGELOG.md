@@ -7,6 +7,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+- The volume changes while you drag the slider, not only when you let go (#64).
+
 ## [0.7.0] - 2026-12-26
 
 ### Added
