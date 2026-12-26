@@ -1,0 +1,56 @@
+name: Windows release installer
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        required: true
+        type: string
+  # Exercise the full release profile when the packaging process changes.
+  pull_request:
+    paths:
+      - .github/workflows/windows-installer.yml
+      - .github/workflows/release.yml
+      - packaging/windows/**
+      - scripts/package-windows.sh
+      - scripts/smoke-windows.ps1
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref || github.ref }}
+      - name: Inno Setup
+        run: |
+          [ -x "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" ] || choco install innosetup --no-progress -y
+      # Keep Cargo's release optimizations. The fast Windows PR build disables LTO.
+      - run: scripts/package-windows.sh
+      - name: Install, launch and uninstall
+        shell: pwsh
+        run: scripts/smoke-windows.ps1
+      - name: Checksum the tested installer
+        run: |
+          cd dist
+          shopt -s nullglob
+          installers=(Lyra-*-x86_64-setup.exe)
+          [[ ${#installers[@]} == 1 ]] || exit 1
+          sha256sum -- "${installers[0]}" > windows.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-windows
+          path: |
+            dist/Lyra-*-x86_64-setup.exe
+            dist/windows.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

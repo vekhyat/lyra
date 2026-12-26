@@ -1,6 +1,6 @@
 name: Release
 
-# GitHub release of the Linux tarball and AppImage.
+# GitHub release of the Linux tarball, AppImage and Windows installer.
 # Tag pushes (v*) build and publish that tag. workflow_dispatch builds the tag named in the input.
 # The build and the ci.yml checks run side by side; nothing is published unless both pass.
 # Apple's FairPlay libraries are never packaged: scripts/package-lyra.sh refuses them, and
@@ -221,9 +221,14 @@ jobs:
           compression-level: 0
           retention-days: 7
 
+  windows:
+    uses: ./.github/workflows/windows-installer.yml
+    with:
+      ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+
   publish:
     name: Publish
-    needs: [checks, package]
+    needs: [checks, package, windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -242,8 +247,22 @@ jobs:
           name: release-packages
           path: dist
 
+      - name: Fetch the tested Windows installer
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-windows
+          path: dist
+
       - name: Verify the packages
-        run: cd dist && sha256sum -c SHA256SUMS
+        env:
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          cd dist
+          installer="Lyra-${TAG#v}-x86_64-setup.exe"
+          sha256sum -- "$installer" | diff - windows.sha256
+          cat windows.sha256 >> SHA256SUMS
+          sha256sum -c SHA256SUMS
 
       - name: Publish GitHub release with packages
         env:
@@ -256,7 +275,11 @@ jobs:
           cat > "$notes" <<EOF
           ## Install
 
-          **One-line install (recommended):**
+          **Windows 10/11 (x64)**
+
+          Download [Lyra for Windows](https://github.com/vekhyat/lyra/releases/download/$TAG/Lyra-$ver-x86_64-setup.exe) and run the installer. It installs for your account without administrator rights. The installer is unsigned, so Windows may show an unknown publisher warning. To update, run the newer installer.
+
+          **Linux (x86_64)**
           \`\`\`bash
           curl -fsSL https://raw.githubusercontent.com/vekhyat/lyra/main/install.sh | bash
           \`\`\`
@@ -274,10 +297,10 @@ jobs:
           printf '\n> **Note:** Apple FairPlay libraries are not bundled in release packages. Lyra automatically downloads and SHA-256-verifies them on first launch.\n' >> "$notes"
 
           shopt -s nullglob
-          files=(dist/Lyra-*-x86_64.AppImage dist/Lyra-*-x86_64.tar.gz dist/SHA256SUMS)
+          files=(dist/Lyra-*-x86_64.AppImage dist/Lyra-*-x86_64.tar.gz "dist/Lyra-$ver-x86_64-setup.exe" dist/SHA256SUMS)
           shopt -u nullglob
-          if [ "${#files[@]}" -ne 3 ]; then
-            echo "error: expected AppImage, tarball and SHA256SUMS, found ${#files[@]} files" >&2
+          if [ "${#files[@]}" -ne 4 ]; then
+            echo "error: expected AppImage, tarball, installer and SHA256SUMS, found ${#files[@]} files" >&2
             exit 1
           fi
 
