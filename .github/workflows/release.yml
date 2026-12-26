@@ -260,8 +260,8 @@ jobs:
           set -euo pipefail
           cd dist
           installer="Lyra-${TAG#v}-x86_64-setup.exe"
-          sha256sum -- "$installer" | diff - windows.sha256
-          cat windows.sha256 >> SHA256SUMS
+          sha256sum --binary -- "$installer" | diff - windows.sha256
+          sha256sum -- "$installer" >> SHA256SUMS
           sha256sum -c SHA256SUMS
 
       - name: Publish GitHub release with packages
