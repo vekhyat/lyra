@@ -998,6 +998,13 @@ impl NativePlayback {
         lock(&self.settings).end_waker = Some(Arc::new(wake));
     }
 
+    /// Wake the UI to check lossless status when Apple no longer accepts the saved session.
+    pub fn set_session_waker(&self, wake: impl Fn() + Send + Sync + 'static) {
+        if let Some(account) = lock(&self.account).as_ref() {
+            account.set_on_session_expired(wake);
+        }
+    }
+
     fn output_with_loudness(&self, known: Option<KnownLoudness>, start_offset: Duration) -> Output {
         let s = lock(&self.settings);
         Output {
@@ -1259,6 +1266,11 @@ impl NativePlayback {
             &renditions.track,
             self.offline_mode(),
         ) {
+            return Some(Err(e));
+        }
+        if let Some(account) = self.account_opt()
+            && let Some(e) = expired_error(&account.status(), &renditions.track)
+        {
             return Some(Err(e));
         }
         let fairplay = match self
@@ -1639,6 +1651,10 @@ impl Resolver {
                     .hls_url(song_id)
             },
         )
+        .map_err(|e| {
+            let status = lock(&self.account).as_ref().map(|account| account.status());
+            lookup_error(&status.unwrap_or_default(), id, e)
+        })
     }
 }
 
@@ -1986,6 +2002,28 @@ fn playback_open_error(e: Error) -> Error {
         }
         e => e,
     }
+}
+
+/// Why `track` cannot play once the session has expired. It would start on the key all songs
+/// share and stop at its own. An `.m4p` download has its key in the file.
+fn expired_error(status: &LosslessStatus, track: &StreamTrack) -> Option<Error> {
+    let own_key = track.is_downloaded()
+        && track.media.as_ref().is_some_and(|media| {
+            media
+                .key_uris
+                .iter()
+                .any(|key| key.starts_with(lyra_stream::hls::FILE_KEY))
+        });
+    (status.session_expired && !own_key).then(|| Error::Other(status.detail.clone()))
+}
+
+/// Why the lookup of song `id` failed. Without a session Apple does not name the only stream some
+/// catalog songs have.
+fn lookup_error(status: &LosslessStatus, id: &str, e: Error) -> Error {
+    if status.session_expired && !lyra_stream::library::is_library_id(id) {
+        return Error::Other(status.detail.clone());
+    }
+    e
 }
 
 /// Same slider law as the app's other platforms: linear 0–100 in, PipeWire's cubic curve applied by lyra-audio.
@@ -2821,6 +2859,35 @@ mod tests {
             }),
             aac: None,
         }
+    }
+
+    #[test]
+    fn an_expired_session_refuses_streams_and_downloads_without_their_own_key() {
+        let status = |session_expired| LosslessStatus {
+            session_expired,
+            detail: "Sign in again.".into(),
+            ..LosslessStatus::default()
+        };
+        let keyed = |mut track: StreamTrack, key: &str| {
+            track.media.as_mut().unwrap().key_uris = vec![key.into()];
+            track
+        };
+        let song = "skd://itunes.apple.com/1/c6";
+        let (stream, download) = (keyed(resolved_track(), song), keyed(file_track(), song));
+        for track in [&stream, &download] {
+            let refused = expired_error(&status(true), track).expect("a refusal");
+            assert_eq!(refused.to_string(), "Sign in again.");
+            // Also the status in Offline Mode, where downloads play from their kept keys.
+            assert!(expired_error(&status(false), track).is_none());
+        }
+        assert!(expired_error(&status(true), &keyed(file_track(), "sinf:00:00")).is_none());
+
+        let lookup = |expired, id| {
+            lookup_error(&status(expired), id, Error::Engine("no stream".into())).to_string()
+        };
+        assert_eq!(lookup(true, "1"), "Sign in again.");
+        assert_eq!(lookup(true, "i.Upload"), "engine: no stream");
+        assert_eq!(lookup(false, "1"), "engine: no stream");
     }
 
     #[test]

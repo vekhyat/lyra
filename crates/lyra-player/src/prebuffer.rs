@@ -547,11 +547,14 @@ impl Prebuffer {
         desired: PlaybackPref,
         target_device: Option<&str>,
     ) -> Option<PromotedOpened> {
-        let fairplay = self.fairplay.clone().or_else(|| {
-            lock(&self.resolver.account)
-                .as_ref()
-                .and_then(|account| account.fairplay())
-        })?;
+        let account = lock(&self.resolver.account).clone();
+        if account.as_ref().is_some_and(|a| a.status().session_expired) {
+            return None; // it starts as a new song, which says why it cannot play
+        }
+        let fairplay = self
+            .fairplay
+            .clone()
+            .or_else(|| account.and_then(|account| account.fairplay()))?;
         let head = take_head(&self.resolver.resolved, id, desired)?;
         if crate::downloads::verify_offline_download_lease(
             self.resolver.store.as_ref(),

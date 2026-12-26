@@ -7,6 +7,7 @@
 //! its state to the app as [`LosslessStatus`] and each sign-in call's result as a
 //! [`DrmAuthStep`].
 
+use crate::android::{self, Client, Renewal};
 use crate::signin::{self, Failure, FailureKind, Login, Secret};
 use crate::{
     Ask, Error, EvictionCallback, FairPlay, Paths, SIGN_IN_CANCELLED, StartOptions, lock, session,
@@ -28,7 +29,12 @@ pub(crate) trait Native: Send + Sync {
     /// `Ask` is called on the native thread when Apple wants a verification code.
     fn start(&self, paths: &Paths, login: Option<(&Login, Ask)>, opts: StartOptions) -> Started;
 
-    /// Whether threads running [`Self::start`] need [`crate::FFI_STACK_SIZE`].
+    /// Fetches new tokens for a restored session. Blocks for Apple's answer.
+    fn renew_tokens(&self) -> Renewal {
+        Renewal::Kept
+    }
+
+    /// Whether threads running these calls need [`crate::FFI_STACK_SIZE`].
     fn needs_ffi_stack(&self) -> bool {
         false
     }
@@ -39,6 +45,10 @@ struct Library;
 impl Native for Library {
     fn start(&self, paths: &Paths, login: Option<(&Login, Ask)>, opts: StartOptions) -> Started {
         crate::start_session(paths, login, false, opts).map(Some)
+    }
+
+    fn renew_tokens(&self) -> Renewal {
+        android::client().map_or(Renewal::Kept, |client| client.renew_tokens())
     }
 
     fn needs_ffi_stack(&self) -> bool {
@@ -60,6 +70,8 @@ pub(crate) struct Timing {
     pub(crate) resend_window: Duration,
     /// How long a sign-out waits for a sign-in or restore to return.
     pub(crate) sign_out_wait: Duration,
+    /// The head start playback gets before a restored session's tokens are renewed.
+    pub(crate) renew_delay: Duration,
 }
 
 impl Default for Timing {
@@ -70,6 +82,7 @@ impl Default for Timing {
             step_wait: Duration::from_secs(60),
             resend_window: Duration::from_secs(10 * 60),
             sign_out_wait: Duration::from_secs(15),
+            renew_delay: Duration::from_secs(5),
         }
     }
 }
@@ -82,6 +95,7 @@ const STEP_TIMEOUT: &str = "Timed out waiting for Apple Account verification";
 const AUTH_TIMEOUT: &str = "sign-in timed out: deadline exceeded";
 const CODE_WRONG: &str = "That code didn't work";
 const CODE_EXPIRED: &str = "The code expired";
+const SESSION_EXPIRED: &str = "Your Apple session has expired. Sign in again.";
 
 /// Where the Apple ID sign-in stands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -110,6 +124,8 @@ struct Snapshot {
     fairplay: Fp,
     /// A saved session could not be restored.
     broken: bool,
+    /// Apple no longer accepts the running session. It still opens downloads in Offline Mode.
+    expired: bool,
     /// Why the last sign-in failed; kept while `auth` is Failed.
     failure: Option<Failure>,
     message: String,
@@ -143,9 +159,11 @@ impl Snapshot {
 
     /// What the app shows: active, restoring, or why not, most specific reason first.
     fn lossless_status(&self) -> LosslessStatus {
-        let (active, restoring) = (self.active(), self.restoring());
+        let (active, restoring) = (self.active() && !self.expired, self.restoring());
         let detail = if active {
             "FairPlay ready (ALAC / Hi-Res Lossless)"
+        } else if self.expired {
+            SESSION_EXPIRED
         } else if let Some(f) = &self.failure {
             match f.message.trim() {
                 "" => "FairPlay sign-in failed",
@@ -166,6 +184,7 @@ impl Snapshot {
             available: true,
             active,
             restoring,
+            session_expired: self.expired,
             detail: detail.to_owned(),
         }
     }
@@ -223,6 +242,8 @@ struct State {
     seq: u64,
     challenge: Option<Challenge>,
     gate: Gate,
+    /// The restored session's tokens have not been renewed yet.
+    renewal_due: bool,
 }
 
 impl State {
@@ -252,6 +273,7 @@ struct Inner {
     offline_mode: AtomicBool,
     preserve_key_store: AtomicBool,
     on_key_store_evicted: Mutex<Option<EvictionCallback>>,
+    on_session_expired: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     state: Mutex<State>,
     changed: Condvar,
     /// One sign-out at a time.
@@ -336,6 +358,7 @@ impl Account {
                 offline_mode: AtomicBool::new(opts.offline_mode),
                 preserve_key_store: AtomicBool::new(opts.preserve_key_store),
                 on_key_store_evicted: Mutex::new(None),
+                on_session_expired: Mutex::new(None),
                 state: Mutex::new(State {
                     snap,
                     ..State::default()
@@ -358,6 +381,7 @@ impl Account {
         } else {
             crate::android::set_offline_mode(offline);
         }
+        self.inner.renew_later(&self.inner.lock());
     }
 
     pub fn offline_mode(&self) -> bool {
@@ -374,6 +398,11 @@ impl Account {
         }
     }
 
+    /// Registers a callback for when [`Account::status`] changes to `session_expired`.
+    pub fn set_on_session_expired(&self, cb: impl Fn() + Send + Sync + 'static) {
+        *lock(&self.inner.on_session_expired) = Some(Arc::new(cb));
+    }
+
     /// Completes a sign-out left on disk, then, if a saved session exists, starts FairPlay
     /// on a background thread (~10 s); [`Account::status`] reports restoring until then.
     /// Idempotent while restoring or active; after a failure it tries again. Call it once at
@@ -384,7 +413,9 @@ impl Account {
 
     /// Lossless readiness as the app shows it.
     pub fn status(&self) -> LosslessStatus {
-        lock(&self.inner.state).snap.lossless_status()
+        let mut snap = lock(&self.inner.state).snap.clone();
+        snap.expired &= !self.offline_mode();
+        snap.lossless_status()
     }
 
     /// The FairPlay session, only while it is active (signed in and started).
@@ -564,7 +595,7 @@ impl Inner {
         }
     }
 
-    fn finish_restore(&self, result: Started) {
+    fn finish_restore(self: &Arc<Self>, result: Started) {
         let mut st = self.lock();
         st.job = None;
         match result {
@@ -580,6 +611,7 @@ impl Inner {
                     fairplay: Fp::Ready,
                     ..Snapshot::default()
                 };
+                st.renewal_due = true;
             }
             Err(e) => {
                 let why = reason(&e);
@@ -590,11 +622,64 @@ impl Inner {
                     broken: true,
                     failure: None,
                     message: format!("session restore failed: {why}"),
+                    ..Snapshot::default()
                 };
             }
         }
         self.after_job(&mut st);
+        self.renew_later(&st);
         self.notify(st);
+    }
+
+    /// Renews a restored session's tokens on a thread, once, as soon as Lyra is online.
+    fn renew_later(self: &Arc<Self>, st: &State) {
+        let attempt = st.attempt;
+        if !st.renewal_due || !self.is_restored(st, attempt) {
+            return;
+        }
+        let inner = self.clone();
+        let run = move || inner.renew_tokens(attempt);
+        if let Err(e) = Inner::spawn("lyra-fairplay-tokens", self.native.needs_ffi_stack(), run) {
+            log::warn!("FairPlay tokens will not be renewed now: {e}");
+        }
+    }
+
+    /// Whether the session restored after sign-in `attempt` is still the account, online.
+    fn is_restored(&self, st: &State, attempt: u64) -> bool {
+        st.attempt == attempt
+            && st.snap.active()
+            && st.gate == Gate::Open
+            && !self.offline_mode.load(Ordering::Acquire)
+    }
+
+    /// Renews a restored session's tokens, or learns that Apple no longer accepts it. A result
+    /// that comes after a sign-in, a sign-out or Offline Mode is dropped.
+    fn renew_tokens(&self, attempt: u64) {
+        thread::sleep(self.timing.renew_delay);
+        let mut st = self.lock();
+        if !self.is_restored(&st, attempt) || !std::mem::take(&mut st.renewal_due) {
+            return;
+        }
+        drop(st);
+        let renewal = self.native.renew_tokens();
+        let mut st = self.lock();
+        if !self.is_restored(&st, attempt) {
+            return;
+        }
+        match renewal {
+            Renewal::Renewed(tokens) => match Client::save_tokens(self.base(), &tokens) {
+                Ok(()) => log::info!("FairPlay tokens renewed"),
+                Err(e) => log::warn!("FairPlay tokens not renewed: {e}"),
+            },
+            Renewal::Kept => {}
+            Renewal::Expired => {
+                st.snap.expired = true;
+                drop(st);
+                if let Some(cb) = lock(&self.on_session_expired).clone() {
+                    cb();
+                }
+            }
+        }
     }
 
     /// A sign-out that could not wait for the native call finishes now.
@@ -807,6 +892,8 @@ impl Inner {
                 }
                 st.snap.fairplay = Fp::Ready;
                 st.snap.broken = false;
+                st.snap.expired = false;
+                st.renewal_due = false;
                 st.snap.set_auth(Auth::LoggedIn, None, "login successful");
                 st.forget();
                 if late {
@@ -1032,6 +1119,7 @@ mod tests {
             step_wait: Duration::from_secs(10),
             resend_window: Duration::from_secs(30),
             sign_out_wait: Duration::from_secs(5),
+            renew_delay: Duration::ZERO,
         }
     }
 
@@ -1069,6 +1157,7 @@ mod tests {
             available: true,
             active,
             restoring,
+            session_expired: false,
             detail: detail.into(),
         }
     }
@@ -1606,5 +1695,168 @@ mod tests {
         );
         a.set_offline_mode(false);
         assert!(!a.offline_mode());
+    }
+
+    /// A native library whose renewals wait for `answers`. Signing in as another account works.
+    struct Renewals {
+        asked: mpsc::Sender<()>,
+        answers: Mutex<mpsc::Receiver<Renewal>>,
+    }
+
+    impl Native for Renewals {
+        fn start(&self, paths: &Paths, login: Option<(&Login, Ask)>, _: StartOptions) -> Started {
+            if let Some((login, _)) = login {
+                if login.password.expose() != PASSWORD {
+                    return Err(Error::Native("wrong password".into()));
+                }
+                write_tokens(&paths.base_dir);
+            }
+            Ok(None)
+        }
+
+        fn renew_tokens(&self) -> Renewal {
+            self.asked.send(()).unwrap();
+            self.answers.lock().unwrap().recv().unwrap()
+        }
+    }
+
+    struct Restored {
+        account: Arc<Account>,
+        asked: mpsc::Receiver<()>,
+        answer: mpsc::Sender<Renewal>,
+        notified: mpsc::Receiver<()>,
+        base: std::path::PathBuf,
+        _dir: TempDir,
+    }
+
+    /// A restored session, with the renewal of its tokens waiting for an answer.
+    fn restored(name: &str, offline_mode: bool) -> Restored {
+        let (dir, base) = saved_dir(name);
+        let (asked_tx, asked) = mpsc::channel();
+        let (answer, answers) = mpsc::channel();
+        let native = Renewals {
+            asked: asked_tx,
+            answers: Mutex::new(answers),
+        };
+        let opts = StartOptions {
+            offline_mode,
+            preserve_key_store: false,
+        };
+        let account = Account::with_options(paths(&dir.0), Box::new(native), fast(), opts);
+        let (notify, notified) = mpsc::channel();
+        account.set_on_session_expired(move || notify.send(()).unwrap());
+        account.restore();
+        until("the restored session", || account.status().active);
+        Restored {
+            account,
+            asked,
+            answer,
+            notified,
+            base,
+            _dir: dir,
+        }
+    }
+
+    impl Restored {
+        /// Answers the renewal and waits until the account has dealt with it.
+        fn renew(&self, renewal: Renewal) {
+            self.asked.recv_timeout(Duration::from_secs(5)).unwrap();
+            self.renewed(renewal);
+        }
+
+        fn renewed(&self, renewal: Renewal) {
+            self.answer.send(renewal).unwrap();
+            // The renewal's thread is the only other owner of the account's state.
+            until("the renewal", || {
+                Arc::strong_count(&self.account.inner) == 1
+            });
+        }
+
+        fn token(&self) -> String {
+            self.account.account().unwrap().media_user_token
+        }
+    }
+
+    fn new_tokens() -> Renewal {
+        Renewal::Renewed(("143441".into(), "renewed".into()))
+    }
+
+    #[test]
+    fn a_refused_session_is_reported_until_the_user_signs_in_again() {
+        let r = restored("acct-refused", false);
+        r.renew(Renewal::Expired);
+        let expired = r.account.status();
+        assert!(expired.session_expired && !expired.active && !expired.restoring);
+        assert_eq!(expired.detail, SESSION_EXPIRED);
+        assert_eq!(r.notified.try_iter().count(), 1);
+        // Nothing is deleted, restoring again does not hide it, and downloads still open.
+        assert_eq!(r.token(), "mut-token");
+        r.account.restore();
+        assert_eq!(r.account.status(), expired);
+        r.account.set_offline_mode(true);
+        assert!(r.account.status().active && !r.account.status().session_expired);
+        r.account.set_offline_mode(false);
+        // The form shows why a sign-in failed; the status still says why nothing plays.
+        assert!(matches!(
+            r.account.sign_in(EMAIL, "wrong"),
+            DrmAuthStep::Failed(_)
+        ));
+        assert_eq!(r.account.status(), expired);
+
+        assert_eq!(r.account.sign_in(EMAIL, PASSWORD), DrmAuthStep::Done);
+        assert!(r.account.status().active && !r.account.status().session_expired);
+    }
+
+    #[test]
+    fn a_session_is_kept_when_apple_cannot_be_reached_and_renewed_when_it_can() {
+        for (renewal, token) in [(Renewal::Kept, "mut-token"), (new_tokens(), "renewed")] {
+            let r = restored("acct-renewed", false);
+            r.renew(renewal);
+            assert!(r.account.status().active && !r.account.status().session_expired);
+            assert_eq!(r.token(), token);
+        }
+    }
+
+    #[test]
+    fn offline_mode_neither_renews_nor_expires_the_session() {
+        let r = restored("acct-offline", true);
+        until("the restore", || Arc::strong_count(&r.account.inner) == 1);
+        assert!(r.asked.try_recv().is_err());
+        // The renewal it skipped is made up for online.
+        r.account.set_offline_mode(false);
+        r.renew(Renewal::Expired);
+        assert!(r.account.status().session_expired);
+
+        for renewal in [Renewal::Expired, new_tokens()] {
+            let r = restored("acct-offline-late", false);
+            r.asked.recv_timeout(Duration::from_secs(5)).unwrap();
+            r.account.set_offline_mode(true);
+            r.renewed(renewal);
+            r.account.set_offline_mode(false);
+            assert!(r.account.status().active && !r.account.status().session_expired);
+            assert_eq!(r.token(), "mut-token");
+        }
+    }
+
+    #[test]
+    fn a_late_renewal_does_not_touch_a_signed_out_or_another_account() {
+        for renewal in [|| Renewal::Expired, new_tokens] {
+            let r = restored("acct-late-switch", false);
+            r.asked.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_eq!(r.account.sign_in(EMAIL, PASSWORD), DrmAuthStep::Done);
+            r.renewed(renewal());
+            assert!(r.account.status().active && !r.account.status().session_expired);
+            assert_eq!(r.token(), "mut-token");
+
+            let r = restored("acct-late-sign-out", false);
+            r.asked.recv_timeout(Duration::from_secs(5)).unwrap();
+            r.account.sign_out().unwrap();
+            r.renewed(renewal());
+            assert_eq!(
+                r.account.status(),
+                status(false, false, "Not signed in to FairPlay DRM")
+            );
+            assert!(!r.base.join("MUSIC_TOKEN").exists());
+        }
     }
 }

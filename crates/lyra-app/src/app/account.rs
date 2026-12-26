@@ -180,6 +180,16 @@ impl Default for SettingsState {
     }
 }
 
+impl SettingsState {
+    /// What to tell the user once Apple no longer accepts the saved session.
+    pub fn expired_notice(&self) -> Option<&str> {
+        self.lossless
+            .ready()
+            .filter(|l| l.session_expired)
+            .map(|l| l.detail.as_str())
+    }
+}
+
 impl Lyra {
     pub(super) fn note_session_error(&mut self, err: &lyra_core::Error) {
         let expired = match err {
@@ -268,7 +278,11 @@ impl Lyra {
                 s.settings.lossless_request = None;
                 // A download running or failed means the libraries are still missing.
                 s.settings.runtime_missing = missing || s.settings.install.is_some();
+                let known = s.settings.expired_notice().is_some();
                 s.settings.lossless = Load::from(r);
+                if !known && let Some(notice) = s.settings.expired_notice() {
+                    s.show_error_toast(notice.to_owned());
+                }
                 if !s.settings.runtime_checked {
                     s.settings.runtime_checked = true;
                     if missing && !s.sync && !s.be.mock {
@@ -983,6 +997,7 @@ mod tests {
                 available: true,
                 active: false,
                 restoring: false,
+                session_expired: false,
                 detail: "fake".into(),
             }))
         }
@@ -1248,6 +1263,7 @@ mod tests {
                 available: false,
                 active: false,
                 restoring: false,
+                session_expired: false,
                 detail: "no DRM build".into(),
             }),
             ..Default::default()
@@ -1301,6 +1317,7 @@ mod tests {
             available: true,
             active,
             restoring: false,
+            session_expired: false,
             detail: detail.into(),
         }
     }
@@ -1326,6 +1343,42 @@ mod tests {
             duration_ms: 240_000,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn an_expired_session_is_announced_once_and_keeps_the_library() {
+        let (mut app, fake) = with_drm(FakeDrm::default());
+        app.settings.creds.developer_token = "dev".into();
+        app.settings.creds.media_user_token = "mut".into();
+        set_drm(&fake, drm_state(true, "FairPlay ready"));
+        app.refresh_lossless();
+        assert!(app.toast.is_none());
+
+        set_drm(
+            &fake,
+            LosslessStatus {
+                session_expired: true,
+                ..drm_state(false, "Your Apple session has expired. Sign in again.")
+            },
+        );
+        app.refresh_lossless();
+        let toast = app.toast.take().expect("a notice to sign in again");
+        assert!(toast.text.contains("expired"), "{}", toast.text);
+        assert!(!app.lossless_active() && app.settings.creds.signed_in());
+        app.refresh_lossless();
+        assert!(app.toast.is_none());
+
+        // Settings offers the sign-in, also over a library that could not be loaded.
+        app.settings.account = AccountUi::LinkFailed {
+            message: "Try again".into(),
+        };
+        app.go(crate::app::Page::Settings);
+        let size = (1060.0, 3200.0);
+        let mut rt = rune::Runtime::new(app, crate::ui::view, size, rune::Env::default());
+        rt.frame(0.0);
+        rt.frame(0.5);
+        let shown = |key: &str| rt.elements().iter().any(|e| e.key.as_deref() == Some(key));
+        assert!(shown("signin-form") && shown("acct-out") && !shown("acct-retry"));
     }
 
     #[test]

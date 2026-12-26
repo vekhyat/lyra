@@ -1419,13 +1419,12 @@ fn account_card(s: &Lyra, w: f32, t: Theme) -> El {
                 format!("Signed in · storefront {sf} · playback isn't available here"),
             )
         } else {
+            let msg = s.settings.expired_notice().map_or_else(
+                || format!("Signed in · storefront {sf} · sign in with your Apple ID again to play music"),
+                str::to_owned,
+            );
             return c
-                .child(status_row(
-                    t.amber,
-                    format!("Signed in · storefront {sf} · sign in with your Apple ID again to play music"),
-                    Some(sign_out()),
-                    t,
-                ))
+                .child(status_row(t.amber, msg, Some(sign_out()), t))
                 .child(sign_in_form(s, "Sign in", w, t));
         };
         return c.child(status_row(dot, msg, Some(sign_out()), t));
@@ -1439,7 +1438,7 @@ fn account_card(s: &Lyra, w: f32, t: Theme) -> El {
                 t,
             ));
         }
-        AccountUi::LinkFailed { message } => {
+        AccountUi::LinkFailed { message } if s.settings.expired_notice().is_none() => {
             let retry = secondary_btn("acct-retry", None, "Try again", t)
                 .on_press(|s: &mut Lyra| s.link_drm_account());
             return c
@@ -1471,7 +1470,9 @@ fn account_card(s: &Lyra, w: f32, t: Theme) -> El {
         };
         return c.child(status_row(dot, msg, None, t));
     }
-    if let Some(notice) = &s.settings.session_notice {
+    if let Some(notice) = s.settings.expired_notice() {
+        c = c.child(status_row(t.amber, notice, Some(sign_out()), t));
+    } else if let Some(notice) = &s.settings.session_notice {
         c = c.child(status_row(t.amber, notice.as_str(), None, t));
     }
     c.child(sign_in_form(s, "Sign in", w, t))

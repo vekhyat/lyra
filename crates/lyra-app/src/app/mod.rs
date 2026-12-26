@@ -1316,6 +1316,13 @@ impl Lyra {
     pub fn boot(&mut self) {
         #[cfg(feature = "real")]
         if let (Some(native), Some(handle)) = (&self.be.native, self.handle.clone()) {
+            let session = handle.clone();
+            native.set_session_waker(move || {
+                session.update_if(|s, _| {
+                    s.refresh_lossless();
+                    false
+                });
+            });
             native.set_end_waker(move || {
                 handle.update_if(|s, tx| {
                     // A late wake from a retired track is harmless: fetch the

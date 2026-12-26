@@ -41,7 +41,7 @@ mod recovery;
 use crate::ffi::{self, AuthCallback, DrmConfig};
 use crate::lock;
 use apple::Apple;
-use client::Client;
+pub(crate) use client::{Client, Renewal};
 use loader::Android;
 use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -308,9 +308,6 @@ unsafe extern "C" fn hybris_fairplay_init(
         match Client::start(apple, &config, account) {
             Ok(client) => {
                 let _ = CLIENT.set(client);
-                if !offline_only {
-                    renew_tokens_later();
-                }
                 0
             }
             Err(why) => {
@@ -319,21 +316,6 @@ unsafe extern "C" fn hybris_fairplay_init(
             }
         }
     })
-}
-
-/// After a start on saved tokens, renews them once playback has had its head start.
-fn renew_tokens_later() {
-    if !client().is_some_and(Client::tokens_saved) {
-        return;
-    }
-    if let Err(e) = crate::spawn_ffi("lyra-fairplay-tokens", || {
-        std::thread::sleep(std::time::Duration::from_secs(5));
-        if let Some(client) = client() {
-            client.refresh_tokens();
-        }
-    }) {
-        log::warn!("FairPlay tokens will not be renewed this run: {e}");
-    }
 }
 
 unsafe extern "C" fn hybris_last_error() -> *const c_char {

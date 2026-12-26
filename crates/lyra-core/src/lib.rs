@@ -1057,6 +1057,8 @@ pub struct LosslessStatus {
     pub active: bool,
     /// A saved account is signed in and its audio session is still starting.
     pub restoring: bool,
+    /// Apple no longer accepts the saved session: the user has to sign in again to play music.
+    pub session_expired: bool,
     pub detail: String,
 }
 

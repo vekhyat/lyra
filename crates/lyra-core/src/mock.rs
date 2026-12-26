@@ -1646,6 +1646,7 @@ impl Playback for MockPlayback {
             available: true,
             active: true,
             restoring: false,
+            session_expired: false,
             detail: "mock".into(),
         })
     }

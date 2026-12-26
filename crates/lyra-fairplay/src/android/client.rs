@@ -55,6 +55,7 @@ static PRESENTATION: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 static SIGN_IN: Mutex<SignIn> = Mutex::new(SignIn {
     account: None,
     cancelled: false,
+    asked: false,
     dialog: String::new(),
 });
 static AUTH: Mutex<Option<(AuthCallback, usize)>> = Mutex::new(None);
@@ -66,8 +67,22 @@ struct SignIn {
     account: Option<Account>,
     /// No verification code was given.
     cancelled: bool,
+    /// Apple asked for an account while no sign-in was running.
+    asked: bool,
     /// "Title: message" of the last dialog Apple raised during the sign-in.
     dialog: String,
+}
+
+/// The storefront ID and music token of the signed-in account.
+pub(crate) type Tokens = (String, String);
+
+/// What came of renewing a saved session's tokens.
+pub(crate) enum Renewal {
+    Renewed(Tokens),
+    /// No new tokens, for a reason that says nothing about the session.
+    Kept,
+    /// Apple no longer accepts the session.
+    Expired,
 }
 
 struct Account {
@@ -136,7 +151,7 @@ pub struct Client {
     epoch: AtomicU32,
     /// Serializes token fetches and writes: a sign-in and the background refresh.
     tokens: Mutex<()>,
-    /// Started on saved tokens; [`Client::refresh_tokens`] renews them.
+    /// Started on saved tokens; [`Client::renew_tokens`] renews them.
     tokens_saved: AtomicBool,
 }
 
@@ -240,7 +255,7 @@ impl Client {
         log::debug!("FairPlay subscription allows downloads: {download}");
 
         // A saved session already has its tokens on disk. Start on them and renew them in
-        // the background (refresh_tokens): three round trips to Apple less before playback,
+        // the background (renew_tokens): three round trips to Apple less before playback,
         // and a slow token service no longer holds up the start.
         if !signing_in && client.has_saved_tokens() {
             client.tokens_saved.store(true, Ordering::Relaxed);
@@ -268,7 +283,7 @@ impl Client {
             }
             Err(e) => return save_err(Err(e)),
         };
-        save_err(client.save_tokens(&tokens))?;
+        save_err(Self::save_tokens(cfg.base_dir, &tokens))?;
         Ok(client)
     }
 
@@ -292,7 +307,7 @@ impl Client {
         self.run_login(user, password)?;
         lock(&self.made_keys).clear();
         let tokens = save_err(self.fetch_tokens(false))?;
-        save_err(self.save_tokens(&tokens))?;
+        save_err(Self::save_tokens(&self.base_dir, &tokens))?;
         self.download_method
             .store(self.subscription_downloads(), Ordering::Relaxed);
         recovery::reset();
@@ -485,21 +500,7 @@ impl Client {
         if lock(&self.slot_asked).is_some_and(|at| at.elapsed() < SLOT_RETRY) {
             return false;
         }
-        let a = self.apple;
-        // SAFETY: zeroed storage for a SubscriptionRequest, which needs well under 1 KiB.
-        let request = unsafe { calloc(1, 1024) };
-        if request.is_null() {
-            return false;
-        }
-        let _ = call("offline slot request", || {
-            // SAFETY: the request context lives for the process. The request imports Apple's
-            // answer itself.
-            unsafe {
-                (a.subscription_request_new)(request, &self.req_ctx);
-                (a.subscription_request_offline_slot)(request, 1);
-                (a.subscription_request_run)(request);
-            }
-        });
+        self.subscription_request(true);
         // Counted from the end: a slow request must not be followed by the next at once.
         *lock(&self.slot_asked) = Some(Instant::now());
         let given = self.subscription_downloads();
@@ -511,31 +512,67 @@ impl Client {
         given
     }
 
+    /// Asks Apple for the account's subscription status, and for an offline slot if `slot`.
+    fn subscription_request(&self, slot: bool) {
+        let a = self.apple;
+        // SAFETY: zeroed storage for a SubscriptionRequest, which needs well under 1 KiB.
+        let request = unsafe { calloc(1, 1024) };
+        if request.is_null() {
+            return;
+        }
+        let _ = call("subscription request", || {
+            // SAFETY: the request context lives for the process. The request imports Apple's
+            // answer itself.
+            unsafe {
+                (a.subscription_request_new)(request, &self.req_ctx);
+                if slot {
+                    (a.subscription_request_offline_slot)(request, 1);
+                }
+                (a.subscription_request_run)(request);
+            }
+        });
+    }
+
+    /// Whether Apple wants the account to sign in. It asks in its answer to this request, and
+    /// not without a connection.
+    fn asked_to_sign_in(&self) -> bool {
+        lock(&SIGN_IN).asked = false;
+        self.subscription_request(false);
+        lock(&SIGN_IN).asked
+    }
+
     fn has_saved_tokens(&self) -> bool {
         ["MUSIC_TOKEN", "STOREFRONT_ID"]
             .iter()
             .all(|f| crate::session::read_trimmed(&self.base_dir.join(f)).is_some())
     }
 
-    /// Whether the start used the saved tokens, so they want renewing.
-    pub fn tokens_saved(&self) -> bool {
-        self.tokens_saved.load(Ordering::Relaxed)
-    }
-
-    /// Renews the saved tokens. A failure keeps the saved ones: they still work until
-    /// Apple expires them, and the next start tries again.
-    pub fn refresh_tokens(&self) {
+    /// Fetches new tokens for a session that started on the saved ones, or learns that the
+    /// session is gone.
+    ///
+    /// [`Self::login`] without an account cannot tell: Apple's flow asks for the password before
+    /// it connects to anything, so it fails the same way for a good session.
+    pub fn renew_tokens(&self) -> Renewal {
         let _tokens = lock(&self.tokens);
         if !self.tokens_saved.swap(false, Ordering::Relaxed) {
-            return; // a sign-in renewed them meanwhile
+            return Renewal::Kept; // a sign-in renewed them meanwhile
         }
-        match self.fetch_tokens(false).and_then(|t| self.save_tokens(&t)) {
-            Ok(()) => log::info!("FairPlay tokens renewed"),
-            Err(e) => log::warn!("FairPlay tokens not renewed ({e}); keeping the saved ones"),
-        }
+        // Offline Mode, turned on meanwhile, stops the requests that are left.
+        let online = || !self.is_offline();
+        let dev_token = self
+            .dev_token()
+            .or_else(|| online().then(|| self.dev_token()).flatten());
+        let answer = dev_token
+            .filter(|_| online())
+            .ok_or_else(|| "no developer token, or Offline Mode".to_owned())
+            .and_then(|dev| self.music_token(&dev));
+        renewal(
+            answer.map(|token| Some((self.storefront().unwrap_or_default(), token?))),
+            || online() && self.asked_to_sign_in(),
+        )
     }
 
-    fn fetch_tokens(&self, may_use_saved: bool) -> Result<(String, String), String> {
+    fn fetch_tokens(&self, may_use_saved: bool) -> Result<Tokens, String> {
         let storefront = self
             .storefront()
             .ok_or("Signed in, but Apple returned no storefront ID")?;
@@ -543,7 +580,7 @@ impl Client {
         let dev_token = self.dev_token().or_else(|| self.dev_token());
         let music_token = dev_token
             .as_deref()
-            .and_then(|dev| self.music_token(dev))
+            .and_then(|dev| self.music_token(dev).ok().flatten())
             .or_else(|| {
                 let saved = may_use_saved
                     .then(|| crate::session::read_trimmed(&self.base_dir.join("MUSIC_TOKEN")))
@@ -569,7 +606,7 @@ impl Client {
 
     /// Writes each token to a temporary file and renames it into place. An empty music
     /// token is an error: the account would look signed in with nothing to sign requests.
-    fn save_tokens(&self, (storefront, music_token): &(String, String)) -> Result<(), String> {
+    pub fn save_tokens(base_dir: &Path, (storefront, music_token): &Tokens) -> Result<(), String> {
         if music_token.is_empty() {
             return Err("Apple returned no music token".into());
         }
@@ -577,9 +614,7 @@ impl Client {
             if value.is_empty() {
                 continue;
             }
-            if let Err(e) =
-                crate::session::write_private(&self.base_dir.join(name), value.as_bytes())
-            {
+            if let Err(e) = crate::session::write_private(&base_dir.join(name), value.as_bytes()) {
                 log::warn!("could not save {name}: {e}");
                 return Err(format!("Could not save the Apple session ({e})"));
             }
@@ -615,16 +650,24 @@ impl Client {
     fn dev_token(&self) -> Option<String> {
         let url = "https://sf-api-token-service.itunes.apple.com/apiToken";
         let params = [(c"clientId", c"musicAndroid"), (c"version", c"1")];
-        let body = self
+        let (status, body) = self
             .http(url, "GET", &[], &params, None)
             .inspect_err(|e| log::warn!("developer token: {e}"))
             .ok()?;
-        let json: serde_json::Value = serde_json::from_slice(&body).ok()?;
+        let json: serde_json::Value = serde_json::from_slice(&body)
+            .inspect_err(|e| log::warn!("developer token: HTTP {status}, not JSON: {e}"))
+            .ok()?;
         Some(json.get("token")?.as_str()?.to_owned())
     }
 
-    fn music_token(&self, dev_token: &str) -> Option<String> {
-        let guid = self.device_guid()?;
+    /// The account's music token, or `None` when Apple's answer has none. An error means there
+    /// was no answer.
+    fn music_token(&self, dev_token: &str) -> Result<Option<String>, String> {
+        let guid = self
+            .device_guid()
+            .filter(|guid| !guid.is_empty())
+            .ok_or("no device GUID")
+            .inspect_err(|e| log::warn!("music token: {e}"))?;
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_millis());
@@ -641,24 +684,23 @@ impl Client {
             (c"X-Apple-Requesting-Bundle-Version", BUNDLE_VERSION),
         ];
         let url = "https://play.itunes.apple.com/WebObjects/MZPlay.woa/wa/createMusicToken";
-        let response = self
+        let (status, response) = self
             .http(url, "POST", &headers, &[], Some(body))
-            .inspect_err(|e| log::warn!("music token: {e}"))
-            .ok()?;
-        let json: serde_json::Value = serde_json::from_slice(&response).ok()?;
-        if let Some(token) = json.get("music_token").and_then(|t| t.as_str()) {
-            return Some(token.to_owned());
+            .inspect_err(|e| log::warn!("music token: {e}"))?;
+        let json: Option<serde_json::Value> = serde_json::from_slice(&response).ok();
+        let token = json
+            .as_ref()
+            .and_then(|json| json.get("music_token")?.as_str())
+            .filter(|token| !token.is_empty());
+        if token.is_none() {
+            let len = response.len();
+            log::warn!("createMusicToken failed: HTTP {status}, {len} bytes");
         }
-        let field = |k: &str| json.get(k).and_then(|v| v.as_str()).unwrap_or("?");
-        log::warn!(
-            "createMusicToken failed: {} ({})",
-            field("error_description"),
-            field("error")
-        );
-        None
+        Ok(token.map(str::to_owned))
     }
 
-    /// One request through Apple's URL stack, which signs it for the account. The body.
+    /// One request through Apple's URL stack, which signs it for the account. The HTTP status
+    /// and the body.
     fn http(
         &self,
         url: &str,
@@ -666,7 +708,7 @@ impl Client {
         headers: &[(&CStr, &CStr)],
         params: &[(&CStr, &CStr)],
         body: Option<String>,
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<(c_int, Vec<u8>), String> {
         let a = self.apple;
         let mut url = StdString::owned(url);
         let mut method = StdString::owned(method);
@@ -719,20 +761,18 @@ impl Client {
             let (code, what) = self.error_details(err);
             return Err(format!("code {code}, {what}"));
         }
-        call("HTTP response", || {
+        let answer = call("HTTP response", || {
             // SAFETY: a request that has run; each accessor returns a reference to a member.
             unsafe {
-                let Some(resp) = deref_obj((a.url_request_response)(request)) else {
-                    return Vec::new();
-                };
-                let Some(msg) = deref_obj((a.url_response_message)(resp)) else {
-                    return Vec::new();
-                };
-                // The HTTPMessage keeps its body Data 48 bytes in.
+                let resp = deref_obj((a.url_request_response)(request))?;
+                let msg = deref_obj((a.url_response_message)(resp))?;
+                // The HTTPMessage keeps its body Data 48 bytes in and its status 128 bytes in.
                 let data = *msg.cast::<u8>().add(48).cast::<P>();
-                data_bytes(a, data)
+                let status = *msg.cast::<u8>().add(128).cast::<c_int>();
+                Some((status, data_bytes(a, data)))
             }
-        })
+        })?;
+        answer.ok_or_else(|| "no answer".to_owned())
     }
 
     /// Apple's persistent key for (adam, key URI), whose first member is the key as text. Call
@@ -1153,6 +1193,26 @@ impl Client {
     }
 }
 
+/// What a token request comes to. `answer` is an error without an answer from Apple, which says
+/// nothing about the session. An answer without a token says little: a signed-out request gets
+/// the same empty HTTP 500 as an outage would give. Only then is Apple asked for more.
+fn renewal(
+    answer: Result<Option<Tokens>, String>,
+    asked_to_sign_in: impl FnOnce() -> bool,
+) -> Renewal {
+    let why = match answer {
+        Ok(Some(tokens)) => return Renewal::Renewed(tokens),
+        Ok(None) if asked_to_sign_in() => {
+            log::warn!("the saved session is gone: Apple asks to sign in again");
+            return Renewal::Expired;
+        }
+        Ok(None) => "Apple gave no token, but does not ask to sign in".to_owned(),
+        Err(why) => why,
+    };
+    log::warn!("FairPlay tokens not renewed ({why}); keeping the saved ones");
+    Renewal::Kept
+}
+
 /// Marks a handle as an `.m4p` file's decryptor, not a key context. Both are aligned pointers.
 const FILE_HANDLE: usize = 1;
 
@@ -1443,6 +1503,7 @@ android_fn! {
         let mut cancelled = account.is_none();
         if cancelled {
             log::warn!("no sign-in in progress; cancelling Apple's credentials request");
+            lock(&SIGN_IN).asked = true;
         }
         let (mut user_bytes, mut password) = account.unwrap_or_default();
         if need_code && !cancelled {
@@ -1633,6 +1694,17 @@ mod tests {
             crate::signin::FailureKind::Setup,
             "{err}"
         );
+    }
+
+    #[test]
+    fn a_session_expires_only_when_apple_gives_no_token_and_asks_to_sign_in() {
+        let tokens = || Ok(Some(("143441".into(), "token".into())));
+        let unasked = || panic!("asked without need");
+        assert!(matches!(renewal(tokens(), unasked), Renewal::Renewed(_)));
+        let none = Err("code 6".into());
+        assert!(matches!(renewal(none, unasked), Renewal::Kept));
+        assert!(matches!(renewal(Ok(None), || true), Renewal::Expired));
+        assert!(matches!(renewal(Ok(None), || false), Renewal::Kept));
     }
 
     #[test]
