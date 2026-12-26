@@ -2,13 +2,14 @@
 
 <img src="packaging/lyra.svg" width="96" height="96" alt="Lyra icon" />
 
-# Lyra: lossless Apple Music for Linux
+# Lyra: lossless Apple Music for Linux and Windows
 
-**A native Apple Music app for Linux with Hi-Res Lossless audio.**
+**A native desktop player with Hi-Res Lossless audio and synced lyrics.**
 
 [![Latest Release](https://img.shields.io/github/v/release/vekhyat/lyra?style=for-the-badge&color=FA233B&label=Download)](https://github.com/vekhyat/lyra/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/vekhyat/lyra/ci.yml?branch=main&style=for-the-badge&label=CI)](https://github.com/vekhyat/lyra/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=for-the-badge)](LICENSE)
+[![Windows x64](https://img.shields.io/badge/Windows-x64-1f2937?style=for-the-badge)](#windows)
 [![Platform](https://img.shields.io/badge/Linux-x86__64%20%7C%20aarch64%20(experimental)-1f2937?style=for-the-badge)](#install)
 [![Support Lyra on Buy Me a Coffee](https://img.shields.io/badge/Support_Lyra-41414A?style=for-the-badge&logo=buymeacoffee&logoColor=FFDD00)](https://buymeacoffee.com/vekhyat)
 
@@ -29,10 +30,9 @@
 
 ---
 
-Lyra is a desktop app for Apple Music on Linux. It plays Lossless and Hi-Res Lossless
-audio at up to 24-bit/192 kHz directly through PipeWire, displays word-by-word synced
-lyrics, and lets you browse, search and download your music. Lyra is a native Linux
-program, not a web browser wrapper or an Electron app.
+Lyra plays Apple Music on Linux and Windows. Stream Lossless and Hi-Res Lossless
+audio at up to 24-bit/192 kHz, follow synced lyrics word by word, and browse,
+search or download your music. Lyra uses PipeWire on Linux and WASAPI on Windows.
 
 The guide to [playing Apple Music lossless on Linux](https://vekhyat.github.io/lyra/apple-music-lossless-linux/)
 compares the available apps and shows how to check the sample rate reaching your DAC.
@@ -44,6 +44,20 @@ compares the available apps and shows how to check the sample rate reaching your
 
 ## Install
 
+### Windows
+
+1. On Windows 10 (version 1809 or later) or Windows 11, open the
+   [latest release](https://github.com/vekhyat/lyra/releases/latest).
+2. Under **Assets**, download `Lyra-<version>-x86_64-setup.exe` for x64 PCs.
+3. Run the installer and open **Lyra** from the Start menu. It installs for your
+   account without administrator rights.
+
+The installer is unsigned, so Windows may show an unknown publisher warning.
+You can compare the file's SHA-256 hash with `SHA256SUMS` on the release page.
+To update, run the installer from the new release. To uninstall, use Windows Settings → Apps.
+
+### Linux
+
 Prebuilt releases target 64-bit `x86_64` Linux desktops running PipeWire, such as
 Ubuntu 24.04 or newer, Fedora, Arch Linux, CachyOS, Linux Mint and Pop!_OS.
 
@@ -53,7 +67,7 @@ Ubuntu 24.04 or newer, Fedora, Arch Linux, CachyOS, Linux Mint and Pop!_OS.
 > kernels such as Apple Silicon Linux. See [`android/aarch64/README.md`](android/aarch64/README.md)
 > and [For developers](#for-developers).
 
-### One-line install
+#### One-line install
 
 This is the easiest way to install Lyra. Open a terminal, paste the command below and
 press Enter.
@@ -66,7 +80,7 @@ The script downloads the latest release, verifies it against the release `SHA256
 file, installs Lyra in your home folder, and adds it to your application menu. Typing
 `lyra` in a terminal opens the terminal player, and `lyra-desktop` opens the window.
 
-Lyra updates itself when a new release is available. Open Settings and go to Software
+On Linux, open Settings and go to Software
 update to download, verify and install the update in place. This works for both the
 one-line install and the AppImage. Running the install command again also updates Lyra.
 
@@ -77,7 +91,7 @@ To uninstall Lyra, run the command below. Your account and settings stay in
 curl -fsSL https://raw.githubusercontent.com/vekhyat/lyra/main/install.sh | bash -s -- --uninstall
 ```
 
-### AppImage
+#### AppImage
 
 The AppImage needs no terminal.
 
@@ -87,7 +101,7 @@ The AppImage needs no terminal.
    managers call this Allow executing file as program.
 3. Double-click the file to open Lyra. You do not need to install `libfuse2`.
 
-### Arch Linux and CachyOS (AUR)
+#### Arch Linux and CachyOS (AUR)
 
 AUR packaging for Arch Linux, CachyOS, EndeavourOS and other Arch-based distributions
 lives in [`packaging/aur/`](packaging/aur/README.md). Choose `lyra-bin` for prebuilt
@@ -97,7 +111,7 @@ steps and dependency details.
 
 ## Getting started
 
-1. Open Lyra from your application menu, or double-click the AppImage.
+1. Open Lyra from Start or your application menu, or double-click the AppImage.
 2. On first launch, Lyra downloads about 65 MB of Apple playback libraries and verifies
    every file. A progress bar tracks the download, which usually takes about 10 seconds.
 3. Open Settings, go to Apple Music account, and sign in with your Apple ID and
@@ -110,8 +124,8 @@ steps and dependency details.
 
 <img src="assets/screenshots/sound.webp" alt="Audio quality details showing Hi-Res Lossless ALAC at 24-bit/192 kHz, next to the 10-band equalizer" width="100%" />
 
-- **Lossless and Hi-Res audio.** Stream ALAC at up to 24-bit/192 kHz directly to
-  PipeWire. Click the audio format badge in the playback bar at any time to check or
+- **Lossless and Hi-Res audio.** Stream ALAC at up to 24-bit/192 kHz through
+  PipeWire on Linux or WASAPI on Windows. Click the audio format badge to check or
   change your stream quality.
 - **Dolby Atmos and spatial audio.** Turn on Dolby Atmos in Settings for discrete 5.1
   and 7.1 surround output on multichannel receivers, or enable Headphone Spatial Audio
@@ -122,7 +136,7 @@ steps and dependency details.
 - **Sound Check and 10-band equalizer.** Keep volume consistent across tracks with
   Sound Check loudness normalization, and shape your sound with a 10-band equalizer
   and presets.
-- **Audio output picker and adaptive quality.** Switch PipeWire speakers, headphones or
+- **Audio output picker and adaptive quality.** Switch speakers, headphones or
   USB DACs directly inside Lyra. On a slow network, Lyra steps down to a lighter stream
   instead of stopping and returns to lossless when your connection recovers.
 
@@ -248,7 +262,7 @@ to suggest something new or vote on upcoming work.
 - [x] Terminal player (`lyra`), D-Bus remote control and standalone terminal playback
   (Beta).
 - [ ] Prebuilt Linux ARM64 (`aarch64`) CI releases (experimental build-from-source today).
-- [ ] Windows app.
+- [x] Windows x64 installer.
 
 ### Customization and security
 
@@ -298,12 +312,13 @@ full technical breakdown.
 <details>
 <summary><strong>How do I check the sample rate reaching my DAC?</strong></summary>
 
-While a lossless song plays, run `pw-top` in a terminal and compare Lyra's stream
+On Linux, while a lossless song plays, run `pw-top` in a terminal and compare Lyra's stream
 format with your audio output format. For a USB DAC, you can also check
 `/proc/asound/card*/pcm*p/sub*/hw_params`. Lyra asks PipeWire for each
 song's own sample rate, also while another app plays on the same device. PipeWire agrees
 if the rate is in `default.clock.allowed-rates`, and resamples otherwise. The standalone
-`lyra-audio` tool supports `--exclusive`, while the desktop Lyra app does not have an exclusive DAC mode yet.
+`lyra-audio` tool supports `--exclusive`, while the Linux desktop app uses PipeWire.
+On Windows, shared mode uses the output format selected in Windows sound settings.
 
 </details>
 
@@ -325,8 +340,8 @@ You can also help by reporting bugs, suggesting features or opening a pull reque
 Lyra is written in Rust (edition 2024). It draws the interface on the GPU with
 [Rune](https://github.com/anomalyco/rune), decodes ALAC, AAC and E-AC-3 Dolby Atmos
 with [Symphonia](https://github.com/pdeljanov/Symphonia) and OpenJOC, outputs audio
-through [PipeWire](https://pipewire.org), and runs Apple's Android FairPlay libraries
-in-process through [libhybris](https://github.com/libhybris/libhybris).
+through [PipeWire](https://pipewire.org) on Linux or WASAPI on Windows, and runs
+Apple's Android FairPlay libraries in-process.
 
 Security findings and workspace hardening details are documented in
 [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md).
@@ -384,13 +399,13 @@ crates/
   lyra-player     Playback coordinator, adaptive quality, downloads, FairPlay control
   lyra-stream     Safe-Rust HLS selection, fMP4 parsing, CBCS decryption, media cache
   lyra-fairplay   In-process FairPlay driver over libhybris
-  lyra-audio      Symphonia ALAC/AAC/EC-3 decoder, PipeWire output, standalone CLI
+  lyra-audio      Symphonia ALAC/AAC/EC-3 decoder, PipeWire and WASAPI output, standalone CLI
   lyra-mpris      MPRIS2 and org.lyra.Control D-Bus media controls
   lyra-scrobble   Last.fm API 2.0 scrobbling with offline queue (Beta)
   lyra-app        The `lyra` binary and GPU-accelerated Rune UI
   lyra-cli        The `lyra-cli` D-Bus controller, headless player, and Interactive TUI (Beta)
 android/          libhybris runtime, linker shim, Android stubs, FairPlay lockfiles
-packaging/        Linux desktop entry, scalable SVG icon, and Arch/CachyOS AUR PKGBUILDs
+packaging/        Windows installer, Linux desktop entry, scalable SVG icon, and Arch/CachyOS AUR PKGBUILDs
 scripts/          Build, packaging, installation, FairPlay setup, and lint scripts
 site/             Website published to vekhyat.github.io/lyra
 install.sh        One-line release installer for end users

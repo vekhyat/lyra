@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Lyra | Lossless Apple Music for Linux</title>
-<meta name="description" content="Lyra is a free, open source Apple Music player for Linux. Stream up to 24-bit/192 kHz through PipeWire, follow synced lyrics and search your library offline.">
+<title>Lyra | Lossless Apple Music for Linux and Windows</title>
+<meta name="description" content="Lyra is a free, open source Apple Music player for Linux and Windows. Stream up to 24-bit/192 kHz, follow synced lyrics and search your library offline.">
 <link rel="canonical" href="https://vekhyat.github.io/lyra/">
 <meta name="google-site-verification" content="vRPF6EJmheFQcxs1J2Y2d9Vz_197mUhdbDNnjzWqENE">
 <link rel="icon" href="lyra.svg" type="image/svg+xml">
@@ -12,8 +12,8 @@
 <link rel="stylesheet" href="style.css">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Lyra">
-<meta property="og:title" content="Lyra | Lossless Apple Music for Linux">
-<meta property="og:description" content="Lyra is a free, open source Apple Music player for Linux. Stream up to 24-bit/192 kHz through PipeWire, follow synced lyrics and search your library offline.">
+<meta property="og:title" content="Lyra | Lossless Apple Music for Linux and Windows">
+<meta property="og:description" content="Lyra is a free, open source Apple Music player for Linux and Windows. Stream up to 24-bit/192 kHz, follow synced lyrics and search your library offline.">
 <meta property="og:url" content="https://vekhyat.github.io/lyra/">
 <meta property="og:image" content="https://vekhyat.github.io/lyra/og.png">
 <meta property="og:image:width" content="1280">
@@ -32,13 +32,13 @@
   {
    "@type": "SoftwareApplication",
    "name": "Lyra",
-   "alternateName": "Lyra for Linux",
-   "description": "Lyra is a free, open source Apple Music player for Linux. Stream up to 24-bit/192 kHz through PipeWire, follow synced lyrics and search your library offline.",
+   "alternateName": "Lyra for Linux and Windows",
+   "description": "Lyra is a free, open source Apple Music player for Linux and Windows. Stream up to 24-bit/192 kHz, follow synced lyrics and search your library offline.",
    "url": "https://vekhyat.github.io/lyra/",
    "image": "https://vekhyat.github.io/lyra/og.png",
    "screenshot": "https://vekhyat.github.io/lyra/images/home-dark.webp",
    "applicationCategory": "MultimediaApplication",
-   "operatingSystem": "Linux",
+   "operatingSystem": ["Linux", "Windows 10", "Windows 11"],
    "downloadUrl": "https://github.com/vekhyat/lyra/releases/latest",
    "license": "https://opensource.org/license/mit",
    "isAccessibleForFree": true,
@@ -64,8 +64,8 @@
     <a class="brand" href="./" aria-label="Lyra homepage"><img src="lyra.svg" width="36" height="36" alt=""><svg viewBox="0 0 82 36" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d=" M1 1H8.5V20H20V26H1Z"/> <path fill="currentColor" fill-rule="evenodd" transform="translate(6 0)" d=" M10 8H17.5L23.2 20.2L28.5 8H36L26.4 28.3C24.4 32.5 22.1 34 16.8 34H12V29H16.1C18.3 29 19 28.5 19.6 26.8Z M37 8H43.7V12C45.2 8.9 48.1 7.4 53 7.6V13.6C47.5 13 44 14.7 44 19.5V26H37Z M53.7 13.5C54.4 9.5 58.1 7.4 64.5 7.4C71.5 7.4 75 9.9 75 15.1V26H68.5V23.5C66.9 25.4 64.2 26.6 60.4 26.6C55.4 26.6 52.5 24.4 52.5 20.9C52.5 17.2 55.4 15.4 61 15L68.2 14.5C68.2 12.6 66.9 11.5 64.1 11.5C61.9 11.5 60.6 12.2 60.2 13.5Z M68.2 18L62.9 18.4C60.4 18.6 59.3 19.2 59.3 20.5C59.3 21.7 60.5 22.4 62.5 22.4C65.7 22.4 68.2 20.9 68.2 18.6Z"/></svg></a>
     <nav aria-label="Site navigation">
       <a href="#features">Features</a>
-      <a href="install-apple-music-linux/">Install guide</a>
-      <a href="apple-music-lossless-linux/">Lossless audio</a>
+      <a href="#install">Install Lyra</a>
+      <a href="apple-music-lossless-linux/">Linux audio</a>
       <a href="https://github.com/vekhyat/lyra" class="github">GitHub <span aria-hidden="true">↗</span></a>
     </nav>
   </header>
@@ -74,12 +74,11 @@
       <h1>
         <span class="line"><span class="w">Lossless</span></span>
         <span class="line"><span class="w" style="--i:1">Apple</span> <span class="w" style="--i:2">Music</span></span>
-        <span class="line"><span class="w" style="--i:3">for</span> <span class="w" style="--i:4">Linux</span></span>
       </h1>
-      <p class="lede">Stream up to <span class="nowrap">24-bit/192 kHz</span> through PipeWire. Follow lyrics word by word and search your library offline.</p>
+      <p class="lede">Stream up to <span class="nowrap">24-bit/192 kHz</span> on Linux and Windows. Follow lyrics word by word and search your library offline.</p>
       <div class="actions">
-        <a class="button" href="#install"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Install Lyra</a>
-        <a class="button secondary" href="https://github.com/vekhyat/lyra/releases/latest">Get the AppImage</a>
+        <a class="button" href="#windows"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Windows installer</a>
+        <a class="button secondary" href="#linux">Install on Linux</a>
       </div>
       <p class="alt">Lyra is free, open source and unofficial. You’ll need an Apple Music subscription.</p>
     </div>
@@ -153,9 +152,9 @@
 </section>
 <section class="wrap block feature rates" data-track="Sound">
   <div>
-    <h2>Lossless through PipeWire</h2>
-    <p>Click the format badge to check the sample rate or switch to Hi-Res Lossless. Choose speakers, headphones or a USB DAC without leaving Lyra.</p>
-    <p><a href="apple-music-lossless-linux/">Check the sample rate at your DAC</a></p>
+    <h2>Lossless playback</h2>
+    <p>Lyra uses PipeWire on Linux and WASAPI on Windows. Click the format badge to check the sample rate or switch to Hi-Res Lossless. Choose speakers, headphones or a USB DAC without leaving Lyra.</p>
+    <p><a href="apple-music-lossless-linux/">Check the sample rate at your DAC on Linux</a></p>
     <h3>Dolby Atmos</h3>
     <p>Play compatible tracks in 5.1 or 7.1 surround, or try Headphone Spatial Audio (Beta) with stereo headphones.</p>
     <h3>10-band equalizer</h3>
@@ -225,16 +224,20 @@
 <section class="wrap block install" id="install" data-track="Installation">
   <div>
     <h2>Install Lyra</h2>
-    <p>You'll need an Apple Music subscription and an x86_64 Linux desktop with PipeWire.</p>
+    <p>You'll need an Apple Music subscription. On first launch, Lyra downloads and verifies the Apple playback libraries.</p>
   </div>
   <div>
+    <h3 id="windows">Windows 10 and 11 (x64)</h3>
+    <p>Open the <a href="https://github.com/vekhyat/lyra/releases/latest">latest release</a> and download the file ending in <code>-setup.exe</code> under Assets. Run it, then open Lyra from Start. Windows 10 requires version 1809 or later.</p>
+    <p>The installer is unsigned, so Windows may show an unknown publisher warning. To update Lyra, run the latest installer.</p>
+    <h3 id="linux">Linux (x86_64 with PipeWire)</h3>
     <p>Paste this command into a terminal. The installer checks the download and adds Lyra to your app menu.</p>
     <div class="command">
       <code id="cmd">curl -fsSL https://raw.githubusercontent.com/vekhyat/lyra/main/install.sh | bash</code>
       <button type="button" data-copy="cmd" aria-live="polite" hidden>Copy</button>
     </div>
     <p>You can also <a href="install-apple-music-linux/#appimage">run the AppImage</a> or <a href="install-apple-music-linux/#arch">install an Arch package</a>.</p>
-    <p><a href="install-apple-music-linux/#account">First launch and Apple Music sign-in</a></p>
+    <p><a href="install-apple-music-linux/#account">Linux setup and Apple Music sign-in</a></p>
   </div>
 </section>
 <section class="wrap block faq" data-track="FAQ">
@@ -242,7 +245,7 @@
   <div>
     <details>
       <summary>How does Lyra work with my desktop?</summary>
-      <p>Lyra is a native Linux app. Control playback with your media keys, from the system tray or on the lock screen. In Lyra, press <kbd>M</kbd> to mute and press it again to restore the volume. You can also enable Discord Rich Presence or Last.fm scrobbling (Beta) in Settings.</p>
+      <p>Control playback with your media keys on Linux or Windows. In Lyra, press <kbd>M</kbd> to mute and press it again to restore the volume. You can also enable Discord Rich Presence or Last.fm scrobbling (Beta) in Settings.</p>
     </details>
     <details>
       <summary>How do I refresh my offline downloads?</summary>
