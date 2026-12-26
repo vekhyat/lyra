@@ -173,9 +173,11 @@ pub(crate) fn pick_language(
 fn match_chinese_tag<'a>(sys: &str, supported: &'a [&'a str]) -> Option<&'a &'a str> {
     let norm = sys.trim().replace('_', "-").to_ascii_lowercase();
     let candidates: &[&str] = match norm.as_str() {
-        "zh-cn" | "zh-sg" | "zh-hans" | "zh-hans-cn" | "zh" => &["zh-hans-cn", "zh-hans", "zh-cn"],
+        "zh" | "zh-cn" | "zh-sg" | "zh-hans" | "zh-hans-cn" | "zh-hans-sg" => {
+            &["zh-hans-cn", "zh-hans", "zh-cn"]
+        }
         "zh-tw" | "zh-hant-tw" => &["zh-hant-tw", "zh-hant-hk", "zh-hant", "zh-tw"],
-        "zh-hk" | "zh-mo" | "zh-hant-hk" | "zh-hant" => {
+        "zh-hk" | "zh-mo" | "zh-hant" | "zh-hant-hk" | "zh-hant-mo" => {
             &["zh-hant-hk", "zh-hant-tw", "zh-hant", "zh-hk"]
         }
         _ => return None,
@@ -265,6 +267,14 @@ mod tests {
         );
         assert_eq!(
             pick_language(Some("zh-TW"), Some("en-US"), &us_supported),
+            "zh-Hant-TW"
+        );
+        assert_eq!(
+            pick_language(Some("zh-Hans-SG"), Some("en-US"), &us_supported),
+            "zh-Hans-CN"
+        );
+        assert_eq!(
+            pick_language(Some("zh-Hant-MO"), Some("en-US"), &us_supported),
             "zh-Hant-TW"
         );
         assert_eq!(fallback_language("jp"), Some("ja-JP"));
