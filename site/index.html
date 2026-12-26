@@ -18,7 +18,7 @@
 <meta property="og:image" content="https://vekhyat.github.io/lyra/og.png">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
-<meta property="og:image:alt" content="Lossless Apple Music for Linux. Lyra in dark mode with playlists and recently played albums.">
+<meta property="og:image:alt" content="Lyra for Linux and Windows showing recently played albums and Apple Music mixes.">
 <meta name="twitter:card" content="summary_large_image">
 <script type="application/ld+json">
 {
@@ -84,13 +84,13 @@
     </div>
     <div class="gallery">
       <a class="zoom" id="enlarge" href="images/home-dark.webp" aria-label="Enlarge the Lyra screenshot">
-        <img id="screen" src="images/home-dark.webp" width="2560" height="1656" fetchpriority="high" alt="Lyra’s sample library with recently played albums, playlists and synced lyrics">
+        <img id="screen" src="images/home-dark.webp" width="2048" height="1280" fetchpriority="high" alt="Home with Top Picks for You, Recently Played and synced lyrics">
       </a>
       <div class="views" role="group" aria-label="App screenshots" hidden>
-        <button type="button" aria-pressed="true" data-view="home-dark">Library</button>
-        <button type="button" aria-pressed="false" data-view="now-playing" data-alt="Full-screen lyrics and the Sing-Along slider beside the cover of Midnight Arcade">Now Playing</button>
-        <button type="button" aria-pressed="false" data-view="artist" data-alt="The Satellites’ artist page with their top songs">Artists</button>
-        <button type="button" aria-pressed="false" data-view="home-light" data-alt="Lyra’s sample library in light mode">Light mode</button>
+        <button type="button" aria-pressed="true" data-view="home-dark">Home</button>
+        <button type="button" aria-pressed="false" data-view="now-playing" data-alt="Full-screen synced lyrics beside the cover of Currents by Tame Impala">Now Playing</button>
+        <button type="button" aria-pressed="false" data-view="artist" data-alt="Tame Impala’s artist page and top songs">Artists</button>
+        <button type="button" aria-pressed="false" data-view="home-light" data-alt="Currents by Tame Impala in light mode">Light mode</button>
       </div>
     </div>
   </div>
@@ -101,12 +101,12 @@
     <h2>Find the songs you saved</h2>
     <p>Search your library as you type, even offline. Switch to the Apple Music catalog to discover new releases and see which ones you already have.</p>
     <h3>Playlists that update themselves</h3>
-    <p>Build a Smart Playlist (Beta) for lossless electronic tracks released after 2023. Lyra adds new songs as they match your rules.</p>
+    <p>Build a Smart Playlist (Beta) for lossless and Hi-Res Lossless tracks. Lyra adds new songs as they match your rules.</p>
     <h3>Download for offline listening</h3>
     <p>Save songs, albums and playlists. In Offline Mode (Beta), most Apple Music downloads play for about four hours. Downloads of your own iCloud uploads have no time limit.</p>
   </div>
-  <a class="zoom" href="images/smart-playlist.webp" aria-label="Enlarge the Smart Playlist editor">
-    <img class="shot" src="images/smart-playlist.webp" width="2560" height="1656" loading="lazy" alt="Smart Playlist rules for genre, release year and lossless audio in Lyra">
+  <a class="zoom" href="images/smart-playlist.webp" aria-label="Enlarge the Smart Playlist">
+    <img class="shot" src="images/smart-playlist.webp" width="2048" height="1280" loading="lazy" alt="Smart Playlist rules for genre, release year and lossless audio in Lyra">
   </a>
 </section>
 <section class="wrap block lines" data-track="Lyrics">
@@ -114,7 +114,7 @@
     <h2>Sing along, word by word</h2>
     <p>In Lyra, pick a line to hear it again. On stereo tracks, Sing-Along (Beta) lets you turn down the vocals. Choose from eight lyrics fonts and adjust the size and weight.</p>
   </div>
-  <img id="lyrics-still" class="shot" src="images/now-playing.webp" width="2560" height="1656" loading="lazy" alt="Full-screen lyrics with the current line highlighted and the Sing-Along (Beta) vocal slider open">
+  <img id="lyrics-still" class="shot" src="images/now-playing.webp" width="2048" height="1280" loading="lazy" alt="Full-screen synced lyrics with the current line highlighted beside Currents">
   <div class="preview" role="group" aria-label="Silent lyrics preview" hidden>
     <div class="record">
       <img src="covers/record.webp" width="960" height="960" alt="">
@@ -160,7 +160,7 @@
     <h3>10-band equalizer</h3>
     <p>Start with a preset and adjust individual bands. Turn on Sound Check to keep the volume steady from song to song.</p>
   </div>
-  <img id="sound-still" class="shot" src="images/sound.webp" width="2560" height="1096" loading="lazy" alt="Lyra showing a 24-bit/192 kHz ALAC stream and the 10-band equalizer">
+  <img id="sound-still" class="shot" src="images/sound.webp" width="2048" height="1280" loading="lazy" alt="Lyra showing a 24-bit/44.1 kHz ALAC stream in the audio quality menu">
   <div class="eq" role="group" aria-label="Equalizer preview" hidden>
     <div class="eq-toolbar">
       <label for="preset">Preset</label>
@@ -181,14 +181,14 @@
     <h2>MiniPlayer</h2>
     <p>Press <kbd>Ctrl+Alt+M</kbd> for a small window with cover art and lyrics, or shrink it to a strip of playback controls.</p>
     <a class="zoom" href="images/miniplayer.webp">
-      <img class="shot" src="images/miniplayer.webp" width="2560" height="1340" loading="lazy" alt="Both MiniPlayer layouts and the lyrics panel below the square player">
+      <img class="shot" src="images/miniplayer.webp" width="801" height="801" loading="lazy" alt="MiniPlayer with the cover of Currents">
     </a>
   </div>
   <div>
     <h2>Terminal player</h2>
     <p>Run <code>lyra</code> to browse and play music in the terminal (Beta). If the desktop app is open, the terminal controls it. Run <code>lyra-desktop</code> to open the window.</p>
     <a class="zoom" href="images/terminal.webp">
-      <img class="shot" src="images/terminal.webp" width="2560" height="1300" loading="lazy" alt="The terminal player (Beta) showing a track list and keyboard shortcuts">
+      <img class="shot" src="images/terminal.webp" width="2400" height="1354" loading="lazy" alt="The terminal player (Beta) showing a track list and keyboard shortcuts">
     </a>
   </div>
 </section>

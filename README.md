@@ -18,13 +18,9 @@
 
 <br />
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/home-dark.webp" />
-  <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/home-light.webp" />
-  <img src="assets/screenshots/home-dark.webp" alt="Lyra's Home page with the library sidebar, a Hi-Res Lossless song playing and synced lyrics alongside" width="100%" />
-</picture>
+<img src="assets/screenshots/home-dark.webp" alt="Lyra Home with Top Picks for You, Recently Played and synced lyrics" width="100%" />
 
-<sub>Images show Lyra's built-in sample library.</sub>
+<sub>Captured in Lyra on Linux with a signed-in Apple Music account.</sub>
 
 </div>
 
@@ -122,7 +118,7 @@ steps and dependency details.
 
 ### Sound and playback
 
-<img src="assets/screenshots/sound.webp" alt="Audio quality details showing Hi-Res Lossless ALAC at 24-bit/192 kHz, next to the 10-band equalizer" width="100%" />
+<img src="assets/screenshots/sound.webp" alt="Lossless audio details for The Less I Know the Better" width="100%" />
 
 - **Lossless and Hi-Res audio.** Stream ALAC at up to 24-bit/192 kHz through
   PipeWire on Linux or WASAPI on Windows. Click the audio format badge to check or
@@ -142,7 +138,7 @@ steps and dependency details.
 
 ### Synced lyrics and Sing-Along
 
-<img src="assets/screenshots/now-playing.webp" alt="Full-screen Now Playing with word-by-word lyrics and Sing-Along lowering the vocals" width="100%" />
+<img src="assets/screenshots/now-playing.webp" alt="Full-screen synced lyrics for The Less I Know the Better" width="100%" />
 
 - **Word-by-word lyrics.** Follow lyrics line by line and word by word in the side
   drawer or in full-screen Now Playing, which colors its background from the album art.
@@ -155,9 +151,9 @@ steps and dependency details.
 
 ### Themes and appearance
 
-<img src="assets/screenshots/themes.webp" alt="Lyra in six color themes: Nord, Catppuccin Mocha, Rosé Pine, Catppuccin Latte, Gruvbox Dark and Solarized Dark" width="100%" />
+<img src="assets/screenshots/albums.webp" alt="Albums in dark mode with the lyrics panel open" width="100%" />
 
-<img src="assets/screenshots/miniplayer.webp" alt="The MiniPlayer as a square, as a strip and with lyrics open" width="100%" />
+<img src="assets/screenshots/miniplayer.webp" alt="Lyra MiniPlayer showing Currents" width="100%" />
 
 - **Light, dark and built-in color palettes.** Follow your desktop theme or pick from 7
   built-in palettes (Midnight, Nord, Catppuccin Mocha, Catppuccin Latte, Rosé Pine,
@@ -178,8 +174,8 @@ steps and dependency details.
 
 <table>
   <tr>
-    <td width="50%"><img src="assets/screenshots/artist.webp" alt="Artist page with the full Top Songs list open" /></td>
-    <td width="50%"><img src="assets/screenshots/smart-playlist.webp" alt="Smart Playlist editor with genre, year and lossless rules matching 20 songs" /></td>
+    <td width="50%"><img src="assets/screenshots/artist.webp" alt="Tame Impala’s artist page with Top Songs and albums" /></td>
+    <td width="50%"><img src="assets/screenshots/smart-playlist.webp" alt="Hi-Res and Lossless Smart Playlist" /></td>
   </tr>
 </table>
 
@@ -212,7 +208,7 @@ steps and dependency details.
 
 ### Terminal and desktop
 
-<img src="assets/screenshots/terminal.webp" alt="The lyra-cli terminal interface playing a song from the library" width="100%" />
+<img src="assets/screenshots/terminal.webp" alt="The terminal player controlling the desktop playback queue" width="100%" />
 
 - **Terminal player and command-line tool (Beta).** Type `lyra` to browse and play your
   library in the terminal. It controls the Lyra window if one is open and plays on its own

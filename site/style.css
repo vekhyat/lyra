@@ -430,3 +430,6 @@ th:first-child { padding-right: 1.25rem; }
   *, *::before { animation: none !important; transition: none !important; }
   #play { display: none; }
 }
+
+#screen, img.shot { border-radius: 0.8rem; }
+.duo img[src$="miniplayer.webp"] { width: min(100%, 22rem); margin-inline: auto; }
