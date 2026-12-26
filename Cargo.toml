@@ -36,11 +36,11 @@ lyra-player = { path = "crates/lyra-player" }
 lyra-mpris = { path = "crates/lyra-mpris" }
 lyra-scrobble = { path = "crates/lyra-scrobble" }
 
-# Rune: pinned dev rev. Every Rune line, and every [patch.crates-io] line below, must use the
-# same URL and rev (crates/rune/README.md "Depending on Rune").
-rune = { git = "https://github.com/anomalyco/rune", rev = "c7334ad92ccd848688370863d20e89cd46e67790" }
-rune-notify = { git = "https://github.com/anomalyco/rune", rev = "c7334ad92ccd848688370863d20e89cd46e67790" }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "c7334ad92ccd848688370863d20e89cd46e67790" }
+# Rune: pinned dev rev. Every Rune line must use the same URL and rev (crates/rune/README.md
+# "Depending on Rune").
+rune = { git = "https://github.com/anomalyco/rune", rev = "3ed4d2b45efce6b40c8e495059f2f972b6cf31e1" }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "3ed4d2b45efce6b40c8e495059f2f972b6cf31e1" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "3ed4d2b45efce6b40c8e495059f2f972b6cf31e1" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -53,13 +53,6 @@ ureq = { version = "~3.6", features = ["json", "socks-proxy"] }
 url = "2"
 dirs = "6"
 zbus = "5"
-
-[patch.crates-io]
-winit = { git = "https://github.com/anomalyco/rune", rev = "c7334ad92ccd848688370863d20e89cd46e67790" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "c7334ad92ccd848688370863d20e89cd46e67790" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "c7334ad92ccd848688370863d20e89cd46e67790" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "c7334ad92ccd848688370863d20e89cd46e67790" }
-naga = { git = "https://github.com/anomalyco/rune", rev = "c7334ad92ccd848688370863d20e89cd46e67790" }
 
 [profile.dev]
 # Keep dev build artifacts compact: line tables are enough for backtraces.

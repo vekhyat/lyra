@@ -10,7 +10,8 @@ use lyra_core::{
     EqualizerSettings, LoudnessSettings, QualityPref, SingAlongSettings, SpatialMode,
     TransitionMode,
 };
-use rune::Tx;
+use rune::prefs::{FromPrefsValue, ToPrefsValue};
+use rune::{Tx, rune_json};
 use serde::{Deserialize, Serialize};
 
 use crate::sort::LibrarySort;
@@ -28,6 +29,24 @@ fn should_write_prefs(epoch: u64) -> bool {
     epoch >= PREFS_WRITE_GEN.load(Ordering::Acquire)
 }
 
+/// Any serde value in Rune's prefs file, whose own JSON type serde doesn't know: it crosses as
+/// JSON text.
+struct Json<T>(T);
+
+impl<T: Serialize> ToPrefsValue for Json<T> {
+    fn to_prefs_value(&self) -> Result<rune_json::Value, String> {
+        let text = serde_json::to_string(&self.0).map_err(|e| e.to_string())?;
+        rune_json::parse_owned(&text).map_err(|e| e.to_string())
+    }
+}
+
+impl<T: serde::de::DeserializeOwned> FromPrefsValue for Json<T> {
+    fn from_prefs_value(value: &rune_json::Value) -> Option<Self> {
+        let text = rune_json::to_string(value).ok()?;
+        serde_json::from_str(&text).ok().map(Self)
+    }
+}
+
 fn write_prefs(epoch: u64, saved: &Saved) {
     let _guard = PREFS_WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if !should_write_prefs(epoch) {
@@ -39,7 +58,7 @@ fn write_prefs(epoch: u64, saved: &Saved) {
         log::warn!("prefs: couldn't secure config directory: {e}");
     }
     let mut prefs = rune::prefs::Prefs::open(PREFS_ID);
-    if let Err(e) = prefs.set("lyra", saved) {
+    if let Err(e) = prefs.set("lyra", &Json(saved)) {
         log::warn!("prefs: {e}");
     }
 }
@@ -349,7 +368,11 @@ impl Lyra {
 ///
 /// One invalid field does not discard the rest: each field is deserialized on its own.
 pub fn load_saved() -> Saved {
-    let Some(value) = rune::prefs::Prefs::open(PREFS_ID).get::<serde_json::Value>("lyra") else {
+    load_from(&rune::prefs::Prefs::open(PREFS_ID))
+}
+
+fn load_from(prefs: &rune::prefs::Prefs) -> Saved {
+    let Some(Json(value)) = prefs.get::<Json<serde_json::Value>>("lyra") else {
         return Saved::default();
     };
     saved_from_value(&value)
@@ -431,6 +454,38 @@ fn json_field<T: serde::de::DeserializeOwned>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_prefs_file_written_by_serde_json_loads_and_survives_a_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prefs.json");
+        let mut saved = Saved {
+            volume: 0.37,
+            offline_mode: true,
+            recent_searches: vec!["Beyoncé \"live\" \\ 東京 🎧".into()],
+            ..Saved::default()
+        };
+        saved.equalizer.bands[0] = -3.7;
+        let want = serde_json::to_value(&saved).unwrap();
+        // The file Lyra 0.7 and older wrote, with a key this version doesn't know.
+        let file = serde_json::json!({ "lyra": want, "other": { "n": 9007199254740993_i64 } });
+        std::fs::write(&path, serde_json::to_vec_pretty(&file).unwrap()).unwrap();
+
+        let mut prefs = rune::prefs::Prefs::at(&path);
+        let loaded = load_from(&prefs);
+        assert_eq!(serde_json::to_value(&loaded).unwrap(), want);
+
+        prefs.set("lyra", &Json(&loaded)).unwrap();
+        let text = std::fs::read(&path).unwrap();
+        let after: serde_json::Value = serde_json::from_slice(&text).unwrap();
+        // 0.37 or 0.3700000047683716: the same f32, so compare what Lyra reads.
+        let reread = saved_from_value(&after["lyra"]);
+        assert_eq!(serde_json::to_value(&reread).unwrap(), want);
+        assert_eq!(
+            after["other"], file["other"],
+            "other keys stay as they were"
+        );
+    }
 
     #[test]
     fn discord_is_opt_in_and_remembers_the_choice() {

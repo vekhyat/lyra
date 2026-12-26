@@ -12,6 +12,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 - When Lyra finds that your Apple session is gone, it says so and Settings asks you to sign in again. Until then, songs that need a key from Apple are refused with that message instead of stopping after 15 to 30 seconds (#65).
+- High-resolution mouse wheels, such as Logitech MX, scroll smoothly on Linux. The page used to jump on each small step of the wheel (#69).
 
 ## [0.7.0] - 2026-12-26
 
