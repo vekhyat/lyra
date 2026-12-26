@@ -12,7 +12,7 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/vekhyat/lyra/ci.yml?branch=main&style=for-the-badge&label=CI)](https://github.com/vekhyat/lyra/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=for-the-badge)](LICENSE)
 
-You’ll need an active Apple Music subscription to stream music.
+Lyra is unofficial. Streaming requires an active Apple Music subscription.
 
 [Features](#features) · [FAQ](#faq) · [Roadmap](#roadmap) · [For developers](#for-developers) · [Support Lyra](#support-lyra)
 
@@ -22,8 +22,8 @@ You’ll need an active Apple Music subscription to stream music.
 
 </div>
 
-Lyra is an unofficial Apple Music client for Linux and Windows. Search your library
-as you type, follow a song word by word, or save a playlist for a trip.
+Lyra is a native Apple Music client for Linux and Windows. Search your library
+as you type, follow a song word by word, or [save a playlist for offline listening](#downloads-and-offline-mode).
 On supported tracks, you can stream lossless audio at up to 24-bit/192 kHz.
 Lyra uses PipeWire on Linux and WASAPI on Windows.
 
@@ -134,7 +134,7 @@ On Linux, you can also [check the sample rate reaching your DAC](https://vekhyat
   Mono and surround tracks play unchanged.
 - **Fonts.** Choose from eight bundled lyrics fonts and adjust the size and weight.
   Set the interface font separately. You can also use installed fonts or add
-  `.ttf`, `.otf` and `.ttc` files to the `fonts` folder in [Lyra’s settings directory](#faq).
+  `.ttf`, `.otf` and `.ttc` files to the `fonts` folder in Lyra’s settings directory (see the [FAQ](#faq)).
 
 ### Themes and appearance
 
@@ -149,7 +149,7 @@ On Linux, you can also [check the sample rate reaching your DAC](https://vekhyat
   strip. In the main window, choose a full-width or floating playback bar.
 - **Accessibility.** Reduce motion stops the moving background in Now Playing.
   Reduce transparency replaces translucent panels with solid colors.
-- **Window frame (Beta).** Put the window buttons inside Lyra’s top bar on
+- **Linux window frame (Beta).** Put the window buttons inside Lyra’s top bar on
   KDE Plasma and other supported desktops.
 
 ### Library, playlists and discovery
@@ -190,7 +190,7 @@ See [Offline playback](OFFLINE_PLAYBACK.md) for details.
 
 - **Terminal player (Beta).** On Linux, run `lyra` to control the desktop app over
   D-Bus or play music independently. Try `lyra status`, `lyra next` or `lyra vol 50`.
-  On Windows, run `lyra-cli.exe tui` from the installation folder for standalone playback.
+  Windows includes `lyra-cli.exe`, but the interactive terminal requires Unix.
 
 - **Desktop controls.** Use media keys to control playback. On Linux, Lyra also
   supports MPRIS, tray controls and lock-screen playback controls.
@@ -253,6 +253,7 @@ format with your audio output format. For a USB DAC, you can also check
 song's own sample rate, also while another app plays on the same device. PipeWire agrees
 if the rate is in `default.clock.allowed-rates`, and resamples otherwise. The standalone
 `lyra-audio` tool supports `--exclusive`, while the Linux desktop app uses PipeWire.
+
 On Windows, shared mode uses the output format selected in Windows sound settings.
 
 </details>
@@ -333,12 +334,13 @@ crates/
   lyra-apple      Apple Music API: catalog, search, library, radio, lyrics, artwork
   lyra-player     Playback coordinator, adaptive quality, downloads, FairPlay control
   lyra-stream     Safe-Rust HLS selection, fMP4 parsing, CBCS decryption, media cache
-  lyra-fairplay   In-process FairPlay driver over libhybris
+  lyra-fairplay   FairPlay playback on Linux and Windows
+  lyra-bionic     Android compatibility layer for Windows
   lyra-audio      Symphonia ALAC/AAC/EC-3 decoder, PipeWire and WASAPI output, standalone CLI
-  lyra-mpris      MPRIS2 and org.lyra.Control D-Bus media controls
+  lyra-mpris      MPRIS and D-Bus on Linux, media controls on Windows
   lyra-scrobble   Last.fm API 2.0 scrobbling with offline queue (Beta)
   lyra-app        The `lyra` binary and GPU-accelerated Rune UI
-  lyra-cli        The `lyra-cli` D-Bus controller, headless player, and Interactive TUI (Beta)
+  lyra-cli        Command-line player and interactive terminal (Unix only for the TUI)
 android/          libhybris runtime, linker shim, Android stubs, FairPlay lockfiles
 packaging/        Windows installer, Linux desktop entry, scalable SVG icon, and Arch/CachyOS AUR PKGBUILDs
 scripts/          Build, packaging, installation, FairPlay setup, and lint scripts
