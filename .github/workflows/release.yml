@@ -135,6 +135,10 @@ jobs:
           echo "Releasing Lyra $cargo_ver"
 
       - name: Build Lyra
+        env:
+          # Lyra's Last.fm API account. Without these secrets, people enter their own.
+          LYRA_LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+          LYRA_LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
         run: bash scripts/build-lyra.sh
 
       - name: Check glibc baseline

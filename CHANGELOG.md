@@ -7,6 +7,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+- Connecting Last.fm no longer needs an API key of your own. Press Connect Last.fm and allow Lyra in your browser. Builds from source still ask for a key (#48).
+
 ### Fixed
 - Songs downloaded right after you first sign in on a computer play in Offline Mode. Apple has to allow each computer to play offline first, and on a new one Lyra asked too early and not again. The songs had no key for it until you restarted Lyra and played them once.
 - Downloads without a key get one when you open Lyra with a connection. You no longer have to play each of them once.
