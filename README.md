@@ -237,6 +237,17 @@ in `lastfm.json` in the settings folder. Keep these files private.
 </details>
 
 <details>
+<summary><strong>Why does Lyra ask me to sign in again?</strong></summary>
+
+Your Apple session has ended. Playback needs a new one, even if your library still loads.
+Go to **Settings → Apple Music account** and sign in with your Apple Account.
+
+If Lyra keeps asking, [open an issue](https://github.com/vekhyat/lyra/issues/new/choose)
+and say how long each sign-in lasted.
+
+</details>
+
+<details>
 <summary><strong>Can I listen without an internet connection?</strong></summary>
 
 Yes. [Offline Mode](#downloads-and-offline-mode) supports Apple Music downloads
