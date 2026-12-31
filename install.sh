@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# install.sh — one-line installer and uninstaller for Lirel on Linux (x86_64).
+# install.sh - one-line installer and uninstaller for Lirel on Linux (x86_64).
 #
 # Install latest release into ~/.local (adds Lirel to your application menu):
 #   curl -fsSL https://raw.githubusercontent.com/vekhyat/lirel/main/install.sh | bash
@@ -24,7 +24,7 @@ die() {
 
 usage() {
     cat <<'EOF'
-install.sh — one-line installer and uninstaller for Lirel on Linux (x86_64).
+install.sh - one-line installer and uninstaller for Lirel on Linux (x86_64).
 
 Install latest release into ~/.local (adds Lirel to your application menu):
   curl -fsSL https://raw.githubusercontent.com/vekhyat/lirel/main/install.sh | bash
@@ -137,7 +137,7 @@ ARCH="$(uname -m)"
 case "$ARCH" in
     x86_64) ;;
     aarch64|arm64)
-        die "Prebuilt Linux ARM64 (aarch64) releases are not published yet. Experimental ARM64 support is currently build-from-source only — see https://github.com/${REPO}/blob/main/android/aarch64/README.md"
+        die "Prebuilt Linux ARM64 (aarch64) releases are not published yet. Experimental ARM64 support is currently build-from-source only. See https://github.com/${REPO}/blob/main/android/aarch64/README.md"
         ;;
     *) die "Lirel prebuilt packages currently support x86_64 Linux only (detected: $ARCH)." ;;
 esac
@@ -169,8 +169,6 @@ case "$VERSION" in
     *)  VER_NUM="$VERSION"; VERSION="v${VERSION}" ;;
 esac
 
-# Every release has its tarball under this name, also those from before Lyra became Lirel.
-TARBALL="Lyra-${VER_NUM}-${ARCH}.tar.gz"
 BASE_URL="https://github.com/${REPO}/releases/download/${VERSION}"
 
 WORK="$(mktemp -d)"
@@ -180,25 +178,30 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 echo "Downloading Lirel ${VERSION}..."
-curl --proto '=https' --tlsv1.2 -fSL --progress-bar \
-    -o "$WORK/$TARBALL" -- "${BASE_URL}/${TARBALL}"
 curl --proto '=https' --tlsv1.2 -fsSL \
     -o "$WORK/SHA256SUMS" -- "${BASE_URL}/SHA256SUMS"
 
-echo "Verifying download integrity (SHA-256)..."
-EXPECTED_HASH="$(
-    awk -v target="$TARBALL" '
-        NF == 2 && $1 ~ /^[0-9a-fA-F]{64}$/ {
-            name = $2
-            sub(/^\*/, "", name)
-            if (name == target) {
+# Only try the pre-rename filename if the Lirel entry is absent.
+for TARBALL in "Lirel-${VER_NUM}-${ARCH}.tar.gz" "Lyra-${VER_NUM}-${ARCH}.tar.gz"; do
+    EXPECTED_HASH="$(
+        awk -v target="$TARBALL" '
+            {
+                name = (NF == 1 ? $1 : $2)
+                sub(/^\*/, "", name)
+                if (name != target) next
+                if (found++ || NF != 2 || length($1) != 64 || $1 !~ /^[0-9a-fA-F]+$/) exit 1
                 print tolower($1)
-                exit
             }
-        }
-    ' "$WORK/SHA256SUMS"
-)"
-[ -n "$EXPECTED_HASH" ] || die "SHA256SUMS does not list a valid SHA-256 for ${TARBALL}"
+        ' "$WORK/SHA256SUMS"
+    )" || die "invalid or duplicate SHA-256 for ${TARBALL}"
+    [ -z "$EXPECTED_HASH" ] || break
+done
+[ -n "$EXPECTED_HASH" ] || die "SHA256SUMS does not list a tarball for ${VERSION} (${ARCH})"
+
+curl --proto '=https' --tlsv1.2 -fSL --progress-bar \
+    -o "$WORK/$TARBALL" -- "${BASE_URL}/${TARBALL}"
+
+echo "Verifying download integrity (SHA-256)..."
 (cd "$WORK" && printf '%s  %s\n' "$EXPECTED_HASH" "$TARBALL" | sha256sum -c --strict - >/dev/null) \
     || die "checksum verification failed for ${TARBALL}"
 
@@ -214,7 +217,7 @@ echo "Extracting and installing..."
 UNPACK="$WORK/unpack"
 mkdir -p "$UNPACK"
 tar -xzf "$WORK/$TARBALL" -C "$UNPACK" --no-same-owner
-[ -f "$UNPACK/lyra/install.sh" ] && [ ! -L "$UNPACK/lyra/install.sh" ] && [ -x "$UNPACK/lyra/install.sh" ] \
+[[ -f "$UNPACK/lyra/install.sh" && ! -L "$UNPACK/lyra/install.sh" && -x "$UNPACK/lyra/install.sh" ]] \
     || die "unexpected archive layout (missing executable lyra/install.sh)"
 bash -- "$UNPACK/lyra/install.sh" --prefix "$PREFIX"
 
